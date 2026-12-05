@@ -109,6 +109,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('menu-open-folder', handler);
     return () => ipcRenderer.removeListener('menu-open-folder', handler);
   },
+  onMenuOpenFopConfig: (callback: () => void) => {
+    const handler = () => callback();
+    ipcRenderer.on('menu-open-fop-config', handler);
+    return () => ipcRenderer.removeListener('menu-open-fop-config', handler);
+  },
+  openFopConfig: (workspacePath: string) => ipcRenderer.invoke('open-fop-config', workspacePath),
   onMenuChooseFopVersion: (callback: () => void) => {
     const handler = () => callback();
     ipcRenderer.on('menu-choose-fop-version', handler);

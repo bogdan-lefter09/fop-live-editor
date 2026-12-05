@@ -42,6 +42,8 @@ declare global {
       selectedXslFile: string;
       autoGenerate: boolean;
       openFiles: string[];
+      // Set by hand: FOP configuration file, relative to the workspace or absolute (default: fop.xconf)
+      fopConfigFile?: string;
     }>;
     saveWorkspaceSettings: (workspacePath: string, settings: any) => Promise<{
       success: boolean;
@@ -139,6 +141,9 @@ declare global {
     onMenuChooseFopVersion: (callback: () => void) => (() => void);
     onMenuSavePdf: (callback: () => void) => (() => void);
     onMenuOpenPdf: (callback: () => void) => (() => void);
+    onMenuOpenFopConfig: (callback: () => void) => (() => void);
+    /** The workspace's FOP configuration file; writes the commented example to the root if there is none */
+    openFopConfig: (workspacePath: string) => Promise<{ filePath: string; created: boolean }>;
 
     // Window close (see preload.ts)
     onAppCloseRequested: (callback: () => void) => (() => void);

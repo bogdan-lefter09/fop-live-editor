@@ -210,6 +210,173 @@ describe.skipIf(!usable)('FopServer (integration)', () => {
     });
   });
 
+  describe('FOP configuration file (fop.xconf)', () => {
+    // A TrueType font to register; not committed to the repo, so these tests need Windows' Arial
+    const systemFont = path.join(process.env.WINDIR || 'C:\\Windows', 'Fonts', 'arial.ttf');
+    const hasFont = fs.existsSync(systemFont);
+
+    // Workspace whose stylesheet uses font-family="WorkspaceFont" and a relative image, with the font in fonts/
+    function makeWorkspace(name: string) {
+      const ws = path.join(tmp, 'config-workspaces', name);
+      fs.mkdirSync(path.join(ws, 'xml'), { recursive: true });
+      fs.mkdirSync(path.join(ws, 'xsl', 'images'), { recursive: true });
+      fs.mkdirSync(path.join(ws, 'fonts'), { recursive: true });
+      if (hasFont) fs.copyFileSync(systemFont, path.join(ws, 'fonts', 'workspace.ttf'));
+      fs.writeFileSync(path.join(ws, 'xml', 'doc.xml'), '<doc><title>Hello</title></doc>');
+      fs.writeFileSync(path.join(ws, 'xsl', 'doc.xsl'), `<?xml version="1.0"?>
+<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:fo="http://www.w3.org/1999/XSL/Format">
+  <xsl:template match="/">
+    <fo:root>
+      <fo:layout-master-set>
+        <fo:simple-page-master master-name="A4" page-width="210mm" page-height="297mm" margin="20mm">
+          <fo:region-body/>
+        </fo:simple-page-master>
+      </fo:layout-master-set>
+      <fo:page-sequence master-reference="A4">
+        <fo:flow flow-name="xsl-region-body">
+          <fo:block><fo:external-graphic src="images/logo.png"/></fo:block>
+          <fo:block font-family="WorkspaceFont"><xsl:value-of select="doc/title"/></fo:block>
+        </fo:flow>
+      </fo:page-sequence>
+    </fo:root>
+  </xsl:template>
+</xsl:stylesheet>`);
+      writePng(path.join(ws, 'xsl', 'images', 'logo.png'), 9, 1);
+      return ws;
+    }
+
+    // Registers fonts/workspace.ts as "WorkspaceFont", with a path relative to the configuration file
+    const fontConfig = (extra = '') => `<?xml version="1.0"?>
+<fop version="1.0">${extra}
+  <renderers>
+    <renderer mime="application/pdf">
+      <fonts>
+        <font embed-url="fonts/workspace.ttf">
+          <font-triplet name="WorkspaceFont" style="normal" weight="normal"/>
+        </font>
+      </fonts>
+    </renderer>
+  </renderers>
+</fop>`;
+    const emptyConfig = '<?xml version="1.0"?>\n<fop version="1.0"/>';
+
+    const generateWith = (ws: string, name: string, configPath?: string) =>
+      send({
+        action: 'generate',
+        xmlPath: path.join(ws, 'xml', 'doc.xml'),
+        xslPath: path.join(ws, 'xsl', 'doc.xsl'),
+        outputPath: path.join(tmp, name),
+        workingDir: path.join(ws, 'xsl'),
+        configPath,
+      });
+
+    const pdfText = (name: string) => fs.readFileSync(path.join(tmp, name)).toString('latin1');
+    // A TrueType font program embedded in the PDF (the registered font); Helvetica, FOP's fallback, has none
+    const embedsFont = (name: string) => /\/FontFile2\b/.test(pdfText(name));
+    const imageWidths = (name: string) =>
+      [...pdfText(name).matchAll(/\/Subtype\s*\/Image[\s\S]{0,200}?\/Width\s+(\d+)/g)].map(m => Number(m[1]));
+
+    it.skipIf(!hasFont)('uses the fonts registered in the configuration, resolved against its folder', async () => {
+      const ws = makeWorkspace('cfg-font');
+      const config = path.join(ws, 'fop.xconf');
+      fs.writeFileSync(config, fontConfig());
+
+      expect((await generateWith(ws, 'cfg-none.pdf')).status).toBe('success');
+      expect(embedsFont('cfg-none.pdf')).toBe(false);
+
+      const res = await generateWith(ws, 'cfg-font.pdf', config);
+      expect(res.status).toBe('success');
+      expect(embedsFont('cfg-font.pdf')).toBe(true);
+      // Images in the FO still resolve against the xsl folder
+      expect(imageWidths('cfg-font.pdf')).toEqual([9]);
+    });
+
+    it.skipIf(!hasFont)('registers a whole font folder given relative to the configuration file', async () => {
+      const ws = makeWorkspace('cfg-dir');
+      const config = path.join(ws, 'fop.xconf');
+      // Fonts found in a folder are registered under their own family name, Arial here
+      fs.writeFileSync(path.join(ws, 'xsl', 'doc.xsl'), fs.readFileSync(path.join(ws, 'xsl', 'doc.xsl'), 'utf-8').replace('WorkspaceFont', 'Arial'));
+      fs.writeFileSync(config, `<?xml version="1.0"?>
+<fop version="1.0"><renderers><renderer mime="application/pdf"><fonts>
+  <directory>fonts</directory>
+</fonts></renderer></renderers></fop>`);
+      expect((await generateWith(ws, 'cfg-dir.pdf', config)).status).toBe('success');
+      expect(embedsFont('cfg-dir.pdf')).toBe(true);
+    });
+
+    it.skipIf(!hasFont)('picks up changes to the configuration file without a restart', async () => {
+      const ws = makeWorkspace('cfg-edit');
+      const config = path.join(ws, 'fop.xconf');
+      fs.writeFileSync(config, emptyConfig);
+      expect((await generateWith(ws, 'cfg-edit1.pdf', config)).status).toBe('success');
+      expect(embedsFont('cfg-edit1.pdf')).toBe(false);
+
+      fs.writeFileSync(config, fontConfig());
+      // A later timestamp, even if the file system's clock resolution is coarse
+      const later = new Date(Date.now() + 5000);
+      fs.utimesSync(config, later, later);
+      expect((await generateWith(ws, 'cfg-edit2.pdf', config)).status).toBe('success');
+      expect(embedsFont('cfg-edit2.pdf')).toBe(true);
+    });
+
+    it('resolves a relative <base> against the configuration file', async () => {
+      const ws = makeWorkspace('cfg-base');
+      // The image is found through <base>assets/</base> (next to fop.xconf), not the xsl folder
+      fs.mkdirSync(path.join(ws, 'assets', 'images'), { recursive: true });
+      writePng(path.join(ws, 'assets', 'images', 'logo.png'), 11, 1);
+      fs.rmSync(path.join(ws, 'xsl', 'images'), { recursive: true });
+      const config = path.join(ws, 'fop.xconf');
+      fs.writeFileSync(config, '<?xml version="1.0"?>\n<fop version="1.0"><base>assets/</base></fop>');
+      expect((await generateWith(ws, 'cfg-base.pdf', config)).status).toBe('success');
+      expect(imageWidths('cfg-base.pdf')).toEqual([11]);
+    });
+
+    // Windows' own sRGB profile; not committed to the repo
+    const srgbProfile = path.join(process.env.WINDIR || 'C:\\Windows', 'System32', 'spool', 'drivers', 'color', 'sRGB Color Space Profile.icm');
+
+    it.skipIf(!fs.existsSync(srgbProfile))('resolves a relative <output-profile> against the configuration file, not the xsl folder', async () => {
+      const ws = makeWorkspace('cfg-icc');
+      fs.mkdirSync(path.join(ws, 'icc'));
+      fs.copyFileSync(srgbProfile, path.join(ws, 'icc', 'sRGB.icc'));
+      const config = path.join(ws, 'fop.xconf');
+      const withProfile = (file: string) => `<?xml version="1.0"?>
+<fop version="1.0"><renderers><renderer mime="application/pdf">
+  <output-profile>${file}</output-profile>
+</renderer></renderers></fop>`;
+
+      fs.writeFileSync(config, withProfile('icc/sRGB.icc'));
+      const res = await generateWith(ws, 'cfg-icc.pdf', config);
+      expect(res.status, res.message).toBe('success');
+
+      // The profile really is read: one that doesn't exist next to the configuration fails
+      fs.writeFileSync(config, withProfile('icc/missing.icc'));
+      const later = new Date(Date.now() + 5000);
+      fs.utimesSync(config, later, later);
+      const missing = await generateWith(ws, 'cfg-icc-missing.pdf', config);
+      expect(missing.status).toBe('error');
+      expect(missing.message).toContain('missing.icc');
+    });
+
+    it('reports an invalid configuration file by name and line, and stays alive', async () => {
+      const ws = makeWorkspace('cfg-bad');
+      const config = path.join(ws, 'fop.xconf');
+      fs.writeFileSync(config, '<?xml version="1.0"?>\n<fop version="1.0">\n  <renderers>\n</fop>');
+      const res = await generateWith(ws, 'cfg-bad.pdf', config);
+      expect(res.status).toBe('error');
+      expect(res.message).toContain('Invalid FOP configuration file');
+      expect(res.message).toContain(config);
+      expect(res.message).toMatch(/line 4/);
+      expect((await send({ action: 'ping' })).status).toBe('pong');
+    });
+
+    it('reports a missing configuration file', async () => {
+      const ws = makeWorkspace('cfg-missing');
+      const res = await generateWith(ws, 'cfg-missing.pdf', path.join(ws, 'nope.xconf'));
+      expect(res.status).toBe('error');
+      expect(res.message).toContain('FOP configuration file not found');
+    });
+  });
+
   it('shuts down on request and can be started again', async () => {
     const exited = new Promise<number | null>(resolve => proc.once('exit', code => resolve(code)));
     expect((await send({ action: 'shutdown' })).status).toBe('shutdown');
