@@ -71,11 +71,11 @@ Download Apache FOP 2.11 binary distribution from [Apache FOP Downloads](https:/
 
 ### FOP configuration (fonts, PDF/A, ...)
 
-If the workspace folder contains a `fop.xconf`, FOP uses it for every PDF generated in that workspace. Use it to register custom fonts, produce PDF/A or PDF/UA, or set the target resolution. See the [FOP configuration reference](https://xmlgraphics.apache.org/fop/2.11/configuration.html). New workspaces get a commented example that shows how to register a font folder.
+If the workspace folder contains a `fop.xconf`, FOP uses it for every PDF generated in that workspace. Use it to register custom fonts, produce PDF/A or PDF/UA, or set the target resolution. See the [FOP configuration reference](https://xmlgraphics.apache.org/fop/2.11/configuration.html). New workspaces get a commented example that shows how to register a font folder. To edit it in the app, use **File > Open FOP Configuration**, which writes the example first if the workspace has no configuration yet.
 
-- Relative paths in `fop.xconf` (`<base>`, `<font-base>`, font `<directory>` and `embed-url`) resolve against the folder that contains `fop.xconf`.
+- Relative paths in `fop.xconf` (`<base>`, `<font-base>`, `<hyphenation-base>`, font `<directory>`, `embed-url` and the renderer's `<output-profile>` ICC profile) resolve against the folder that contains `fop.xconf`.
 - Relative paths in the FO, such as `fo:external-graphic` images, still resolve against the `xsl/` folder, unless `fop.xconf` sets `<base>`.
-- Changes to `fop.xconf` apply on the next generation, without restarting the app.
+- Changes to `fop.xconf` apply on the next generation, without restarting the app. With auto-generate on, saving it (in the app or elsewhere) regenerates the PDF.
 - To use a configuration file somewhere else, set `fopConfigFile` in the workspace's `.fop-editor-workspace.json`. The path can be relative to the workspace or absolute, for example `"fopConfigFile": "config/print.xconf"`.
 
 ## Project Structure

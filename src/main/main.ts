@@ -44,7 +44,7 @@ const store = new Store({
 });
 
 // Track file watchers per workspace
-const workspaceWatchers: Map<string, { watcher: chokidar.FSWatcher, debounceTimer: NodeJS.Timeout | null }> = new Map();
+const workspaceWatchers: Map<string, { watcher: chokidar.FSWatcher, configWatcher?: chokidar.FSWatcher, debounceTimer: NodeJS.Timeout | null }> = new Map();
 
 interface PendingRequest {
   resolve: (value: any) => void;
@@ -186,6 +186,14 @@ function createApplicationMenu() {
             }
           }
         },
+        {
+          label: 'Open FOP Configuration',
+          click: () => {
+            if (mainWindow) {
+              mainWindow.webContents.send('menu-open-fop-config');
+            }
+          }
+        },
         { type: 'separator' },
         {
           label: 'Exit',
@@ -289,6 +297,7 @@ function stopAllWatchers() {
       clearTimeout(watcherData.debounceTimer);
     }
     watcherData.watcher.close();
+    watcherData.configWatcher?.close();
   });
   workspaceWatchers.clear();
 }
@@ -828,6 +837,12 @@ ipcMain.handle('open-pdf-externally', async (_event, pdfPath: string, xmlFile: s
   return { filePath: copy };
 });
 
+// The workspace's FOP configuration file, for File > Open FOP Configuration. Writes the commented
+// example first if the workspace has none.
+ipcMain.handle('open-fop-config', async (_event, workspacePath: string) => {
+  return ops.ensureFopConfig(workspacePath);
+});
+
 // File watcher management
 ipcMain.handle('start-file-watcher', async (_event, workspacePath: string) => {
   try {
@@ -837,6 +852,7 @@ ipcMain.handle('start-file-watcher', async (_event, workspacePath: string) => {
       if (existing) {
         if (existing.debounceTimer) clearTimeout(existing.debounceTimer);
         existing.watcher.close();
+        existing.configWatcher?.close();
       }
     }
 
@@ -902,7 +918,19 @@ ipcMain.handle('start-file-watcher', async (_event, workspacePath: string) => {
       .on('unlinkDir', handleTreeChange)
       .on('error', (error) => console.error('Watcher error:', error));
 
-    workspaceWatchers.set(workspacePath, { watcher, debounceTimer: null });
+    // The FOP configuration affects the PDF too: regenerate when it is edited, created or deleted
+    const configWatcher = chokidar.watch(ops.fopConfigWatchPaths(workspacePath), {
+      persistent: true,
+      ignoreInitial: true,
+      awaitWriteFinish: { stabilityThreshold: 300, pollInterval: 100 }
+    });
+    configWatcher
+      .on('change', handleFileChange)
+      .on('add', handleFileChange)
+      .on('unlink', handleFileChange)
+      .on('error', (error) => console.error('Config watcher error:', error));
+
+    workspaceWatchers.set(workspacePath, { watcher, configWatcher, debounceTimer: null });
     console.log('File watcher started for:', workspacePath);
 
     return { success: true };
@@ -920,6 +948,7 @@ ipcMain.handle('stop-file-watcher', async (_event, workspacePath: string) => {
         clearTimeout(watcherData.debounceTimer);
       }
       watcherData.watcher.close();
+      watcherData.configWatcher?.close();
       workspaceWatchers.delete(workspacePath);
       console.log('File watcher stopped for:', workspacePath);
     }

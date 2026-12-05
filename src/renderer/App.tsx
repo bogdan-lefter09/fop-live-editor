@@ -425,6 +425,24 @@ function AppContent() {
     }
   };
 
+  // File > Open FOP Configuration: open the workspace's fop.xconf (or fopConfigFile) in the editor
+  const handleOpenFopConfig = async () => {
+    if (!activeWorkspace) {
+      showToast('Open a workspace first', 'error');
+      return;
+    }
+    try {
+      const { filePath, created } = await window.electronAPI.openFopConfig(activeWorkspace.path);
+      await handleFileClick(filePath);
+      if (created) showToast('Created fop.xconf with a commented example', 'success');
+    } catch (error: any) {
+      showToast(error?.message || String(error), 'error');
+    }
+  };
+  // The menu listener is registered once, so it calls the latest handler through a ref
+  const openFopConfigRef = useRef(handleOpenFopConfig);
+  openFopConfigRef.current = handleOpenFopConfig;
+
   // Listen for menu events
   useEffect(() => {
     const handleNewWorkspace = async () => {
@@ -439,11 +457,13 @@ function AppContent() {
     const cleanupNewWorkspace = window.electronAPI.onMenuNewWorkspace?.(handleNewWorkspace);
     const cleanupOpenFolder = window.electronAPI.onMenuOpenFolder?.(handleOpenFolderAsWorkspace);
     const cleanupChooseFopVersion = window.electronAPI.onMenuChooseFopVersion?.(handleChooseFopVersion);
+    const cleanupOpenFopConfig = window.electronAPI.onMenuOpenFopConfig?.(() => openFopConfigRef.current());
 
     return () => {
       cleanupNewWorkspace?.();
       cleanupOpenFolder?.();
       cleanupChooseFopVersion?.();
+      cleanupOpenFopConfig?.();
     };
   }, [handleOpenFolderAsWorkspace]);
 
@@ -728,9 +748,13 @@ function AppContent() {
 
     // Normalize path separators - convert forward slashes to backslashes
     const normalizedFilePath = filePath.replace(/\//g, '\\');
-    const fullPath = `${activeWorkspace.path}\\${normalizedFilePath}`;
+    // Workspace-relative, or absolute for files outside xml/ and xsl/ (such as the FOP configuration)
+    const isAbsolute = /^([a-z]:)?\\/i.test(normalizedFilePath);
+    const fullPath = isAbsolute ? normalizedFilePath : `${activeWorkspace.path}\\${normalizedFilePath}`;
     // Display name: remove xml/ or xsl/ prefix but keep nested folder structure
-    const displayName = filePath.replace(/^(xml|xsl)[/\\]/, '');
+    const displayName = isAbsolute
+      ? normalizedFilePath.split('\\').pop() || normalizedFilePath
+      : filePath.replace(/^(xml|xsl)[/\\]/, '');
 
     // Check if file is already open - use case-insensitive comparison with normalized separators
     const existingIndex = openFiles.findIndex(f => {

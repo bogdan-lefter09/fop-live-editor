@@ -251,6 +251,36 @@ export function resolveFopConfig(workspacePath: string): string | null {
   return fs.existsSync(defaultFile) && fs.statSync(defaultFile).isFile() ? defaultFile : null;
 }
 
+/**
+ * Files whose changes should regenerate the PDF besides xml/ and xsl/: the root fop.xconf (even if it
+ * doesn't exist yet, so creating it counts) and the configured fopConfigFile, if any.
+ */
+export function fopConfigWatchPaths(workspacePath: string): string[] {
+  const paths = [path.join(workspacePath, FOP_CONFIG_FILE)];
+  try {
+    const configured = resolveFopConfig(workspacePath);
+    if (configured && !paths.some(p => sameFile(p, configured))) paths.push(configured);
+  } catch {
+    // fopConfigFile names a missing file: nothing to watch, generation reports the error
+  }
+  return paths;
+}
+
+/**
+ * The workspace's FOP configuration file, for opening it in the editor. If the workspace has none
+ * (workspaces created before fop.xconf support), writes the commented example to the root first.
+ * Throws if fopConfigFile is set but missing.
+ */
+export function ensureFopConfig(workspacePath: string): { filePath: string; created: boolean } {
+  const existing = resolveFopConfig(workspacePath);
+  if (existing) return { filePath: existing, created: false };
+  const filePath = path.join(workspacePath, FOP_CONFIG_FILE);
+  fs.writeFileSync(filePath, EXAMPLE_FOP_CONFIG, 'utf-8');
+  return { filePath, created: true };
+}
+
+const sameFile = (a: string, b: string) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+
 /** Commented example written to new workspaces. Everything is commented out, so it changes nothing until edited. */
 export const EXAMPLE_FOP_CONFIG = `<?xml version="1.0" encoding="UTF-8"?>
 <!--

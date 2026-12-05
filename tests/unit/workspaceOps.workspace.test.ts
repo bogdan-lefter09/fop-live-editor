@@ -320,3 +320,48 @@ describe('resolveFopConfig', () => {
     expect(ops.resolveFopConfig(ws)).toBe(file);
   });
 });
+
+describe('fopConfigWatchPaths', () => {
+  it('watches the root fop.xconf even before it exists', () => {
+    const ws = makeWorkspace();
+    expect(ops.fopConfigWatchPaths(ws)).toEqual([path.join(ws, 'fop.xconf')]);
+    write(ws, 'fop.xconf', '<fop version="1.0"/>');
+    expect(ops.fopConfigWatchPaths(ws)).toEqual([path.join(ws, 'fop.xconf')]);
+  });
+
+  it('also watches the configured fopConfigFile', () => {
+    const ws = makeWorkspace();
+    const shared = write(makeTempDir(), 'shared.xconf', '<fop version="1.0"/>');
+    write(ws, CONFIG, JSON.stringify({ fopConfigFile: shared }));
+    expect(ops.fopConfigWatchPaths(ws)).toEqual([path.join(ws, 'fop.xconf'), shared]);
+  });
+
+  it('does not fail when fopConfigFile is missing', () => {
+    const ws = makeWorkspace();
+    write(ws, CONFIG, JSON.stringify({ fopConfigFile: 'missing.xconf' }));
+    expect(ops.fopConfigWatchPaths(ws)).toEqual([path.join(ws, 'fop.xconf')]);
+  });
+});
+
+describe('ensureFopConfig', () => {
+  it('returns the existing configuration file without touching it', () => {
+    const ws = makeWorkspace();
+    const file = write(ws, 'fop.xconf', '<fop version="1.0"/>');
+    expect(ops.ensureFopConfig(ws)).toEqual({ filePath: file, created: false });
+    expect(read(ws, 'fop.xconf')).toBe('<fop version="1.0"/>');
+  });
+
+  it('writes the commented example to the root of a workspace that has none', () => {
+    const ws = makeWorkspace();
+    const result = ops.ensureFopConfig(ws);
+    expect(result).toEqual({ filePath: path.join(ws, 'fop.xconf'), created: true });
+    expect(read(ws, 'fop.xconf')).toBe(ops.EXAMPLE_FOP_CONFIG);
+  });
+
+  it('fails for a missing fopConfigFile instead of creating a file the settings ignore', () => {
+    const ws = makeWorkspace();
+    write(ws, CONFIG, JSON.stringify({ fopConfigFile: 'missing.xconf' }));
+    expect(() => ops.ensureFopConfig(ws)).toThrow('FOP configuration file not found');
+    expect(exists(ws, 'fop.xconf')).toBe(false);
+  });
+});

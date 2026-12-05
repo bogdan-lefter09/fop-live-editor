@@ -110,6 +110,44 @@ test.describe('workspace FOP configuration (needs real FOP)', () => {
     await l.close();
   });
 
+  test('with auto-generate on, editing fop.xconf outside the app regenerates the PDF', async () => {
+    const { l, ws } = await setUp();
+    await expect(l.page.getByLabel('Auto-generate')).toBeChecked();
+    await generate(l);
+    await expect(preview(l)).toBeVisible({ timeout: 60_000 });
+    const before = await previewFile(l);
+    expect(embedsFont(before)).toBe(false);
+
+    fs.mkdirSync(path.join(ws, 'fonts'));
+    fs.copyFileSync(systemFont, path.join(ws, 'fonts', 'corporate.ttf'));
+    fs.writeFileSync(path.join(ws, 'fop.xconf'), FONT_CONFIG);
+    // No click on Generate: the change to the configuration alone triggers the regeneration
+    await expect.poll(() => previewFile(l), { timeout: 60_000 }).not.toBe(before);
+    await expect.poll(async () => embedsFont(await previewFile(l)), { timeout: 30_000 }).toBe(true);
+    await l.close();
+  });
+
+  test('File > Open FOP Configuration opens fop.xconf in the editor, creating it if missing', async () => {
+    const { l, ws } = await setUp();
+    const clickMenu = () => l.app.evaluate(({ Menu, BrowserWindow }) => {
+      const file = Menu.getApplicationMenu()!.items.find(i => i.label === 'File')!;
+      const item = file.submenu!.items.find(i => i.label === 'Open FOP Configuration')!;
+      item.click(undefined, BrowserWindow.getAllWindows()[0], undefined as any);
+    });
+
+    await clickMenu();
+    await expect(l.page.locator('.inner-tab.active .tab-name')).toHaveText('fop.xconf');
+    await expect(l.page.locator('.monaco-editor .view-lines').first()).toContainText('FOP configuration for this workspace');
+
+    // A workspace without one (created before fop.xconf support) gets the example written first
+    await l.page.locator('.inner-tab.active .tab-close').click();
+    fs.rmSync(path.join(ws, 'fop.xconf'));
+    await clickMenu();
+    await expect(l.page.locator('.inner-tab.active .tab-name')).toHaveText('fop.xconf');
+    expect(fs.readFileSync(path.join(ws, 'fop.xconf'), 'utf-8')).toContain('<fop version="1.0">');
+    await l.close();
+  });
+
   test('fopConfigFile in the workspace settings points to another configuration file', async () => {
     const { l, ws } = await setUp();
     fs.mkdirSync(path.join(ws, 'print', 'fonts'), { recursive: true });

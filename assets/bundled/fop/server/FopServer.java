@@ -168,9 +168,10 @@ public class FopServer {
 
     /**
      * Returns the configuration file's content with its relative paths made absolute against the file's
-     * own folder, the way people expect paths in a config file to work: <base>, <font-base> and font
-     * <directory> entries if they are relative, and, when there is no <font-base>, one is added so that
-     * font URLs (embed-url, metrics-url) are relative to the file too. Without this, FOP would resolve
+     * own folder, the way people expect paths in a config file to work: <base>, <font-base>,
+     * <hyphenation-base>, font <directory> and renderer <output-profile> entries if they are relative,
+     * and, when there is no <font-base>, one is added so that font URLs (embed-url, metrics-url) are
+     * relative to the file too. Without this, FOP would resolve
      * them against the xsl folder (the default base for the FO) or the server's working directory.
      */
     static byte[] resolveConfigPaths(File configFile) throws ConfigException {
@@ -185,7 +186,7 @@ public class FopServer {
             for (org.w3c.dom.Node n = root.getFirstChild(); n != null; n = n.getNextSibling()) {
                 if (n.getNodeType() != org.w3c.dom.Node.ELEMENT_NODE) continue;
                 String name = n.getLocalName() != null ? n.getLocalName() : n.getNodeName();
-                if ("base".equals(name) || "font-base".equals(name)) {
+                if ("base".equals(name) || "font-base".equals(name) || "hyphenation-base".equals(name)) {
                     if ("font-base".equals(name)) hasFontBase = true;
                     String value = n.getTextContent().trim();
                     if (!value.isEmpty()) {
@@ -199,10 +200,15 @@ public class FopServer {
             for (int i = 0; i < all.getLength(); i++) {
                 org.w3c.dom.Node n = all.item(i);
                 String name = n.getLocalName() != null ? n.getLocalName() : n.getNodeName();
-                if (!"directory".equals(name)) continue;
                 String value = n.getTextContent().trim();
-                if (!value.isEmpty() && !new File(value).isAbsolute()) {
-                    n.setTextContent(new File(new File(configDir), value).getAbsolutePath());
+                if (value.isEmpty()) continue;
+                if ("directory".equals(name)) {
+                    if (!new File(value).isAbsolute()) {
+                        n.setTextContent(new File(new File(configDir), value).getAbsolutePath());
+                    }
+                } else if ("output-profile".equals(name)) {
+                    // The ICC profile of a renderer (PDF/A, PDF/X); FOP would resolve it against <base>
+                    n.setTextContent(resolveAgainst(configDir, value));
                 }
             }
             if (!hasFontBase) {

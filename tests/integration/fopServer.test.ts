@@ -331,6 +331,32 @@ describe.skipIf(!usable)('FopServer (integration)', () => {
       expect(imageWidths('cfg-base.pdf')).toEqual([11]);
     });
 
+    // Windows' own sRGB profile; not committed to the repo
+    const srgbProfile = path.join(process.env.WINDIR || 'C:\\Windows', 'System32', 'spool', 'drivers', 'color', 'sRGB Color Space Profile.icm');
+
+    it.skipIf(!fs.existsSync(srgbProfile))('resolves a relative <output-profile> against the configuration file, not the xsl folder', async () => {
+      const ws = makeWorkspace('cfg-icc');
+      fs.mkdirSync(path.join(ws, 'icc'));
+      fs.copyFileSync(srgbProfile, path.join(ws, 'icc', 'sRGB.icc'));
+      const config = path.join(ws, 'fop.xconf');
+      const withProfile = (file: string) => `<?xml version="1.0"?>
+<fop version="1.0"><renderers><renderer mime="application/pdf">
+  <output-profile>${file}</output-profile>
+</renderer></renderers></fop>`;
+
+      fs.writeFileSync(config, withProfile('icc/sRGB.icc'));
+      const res = await generateWith(ws, 'cfg-icc.pdf', config);
+      expect(res.status, res.message).toBe('success');
+
+      // The profile really is read: one that doesn't exist next to the configuration fails
+      fs.writeFileSync(config, withProfile('icc/missing.icc'));
+      const later = new Date(Date.now() + 5000);
+      fs.utimesSync(config, later, later);
+      const missing = await generateWith(ws, 'cfg-icc-missing.pdf', config);
+      expect(missing.status).toBe('error');
+      expect(missing.message).toContain('missing.icc');
+    });
+
     it('reports an invalid configuration file by name and line, and stays alive', async () => {
       const ws = makeWorkspace('cfg-bad');
       const config = path.join(ws, 'fop.xconf');
