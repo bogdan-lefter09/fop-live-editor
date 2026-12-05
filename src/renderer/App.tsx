@@ -18,6 +18,9 @@ import { useToast } from './context/ToastContext';
 import { Workspace, OpenFile, PreviewPdf, newModelId } from './types';
 import './App.css';
 
+/** Absolute Windows path (C:\..., C:/..., \\server\...) rather than a workspace-relative one */
+const isAbsolutePath = (p: string) => /^([a-z]:)?[\\/]/i.test(p);
+
 function AppContent() {
   const { showToast } = useToast();
   const [showSettings, setShowSettings] = useState(false);
@@ -627,7 +630,8 @@ function AppContent() {
       if (settings.openFiles && settings.openFiles.length > 0) {
         const filesToOpen: OpenFile[] = [];
         for (const relativeFilePath of settings.openFiles) {
-          const fullPath = `${workspacePath}\\${relativeFilePath}`;
+          // Tabs are stored relative to the workspace, except files outside it (an absolute fopConfigFile)
+          const fullPath = isAbsolutePath(relativeFilePath) ? relativeFilePath : `${workspacePath}\\${relativeFilePath}`;
           try {
             const content = await window.electronAPI.readFile(fullPath);
             const fileName = relativeFilePath.split(/[/\\]/).pop() || relativeFilePath;
@@ -749,7 +753,7 @@ function AppContent() {
     // Normalize path separators - convert forward slashes to backslashes
     const normalizedFilePath = filePath.replace(/\//g, '\\');
     // Workspace-relative, or absolute for files outside xml/ and xsl/ (such as the FOP configuration)
-    const isAbsolute = /^([a-z]:)?\\/i.test(normalizedFilePath);
+    const isAbsolute = isAbsolutePath(normalizedFilePath);
     const fullPath = isAbsolute ? normalizedFilePath : `${activeWorkspace.path}\\${normalizedFilePath}`;
     // Display name: remove xml/ or xsl/ prefix but keep nested folder structure
     const displayName = isAbsolute

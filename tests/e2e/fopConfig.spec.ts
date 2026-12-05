@@ -127,13 +127,15 @@ test.describe('workspace FOP configuration (needs real FOP)', () => {
     await l.close();
   });
 
+  const clickOpenFopConfig = (l: Launched) => l.app.evaluate(({ Menu, BrowserWindow }) => {
+    const file = Menu.getApplicationMenu()!.items.find(i => i.label === 'File')!;
+    const item = file.submenu!.items.find(i => i.label === 'Open FOP Configuration')!;
+    item.click(undefined, BrowserWindow.getAllWindows()[0], undefined as any);
+  });
+
   test('File > Open FOP Configuration opens fop.xconf in the editor, creating it if missing', async () => {
     const { l, ws } = await setUp();
-    const clickMenu = () => l.app.evaluate(({ Menu, BrowserWindow }) => {
-      const file = Menu.getApplicationMenu()!.items.find(i => i.label === 'File')!;
-      const item = file.submenu!.items.find(i => i.label === 'Open FOP Configuration')!;
-      item.click(undefined, BrowserWindow.getAllWindows()[0], undefined as any);
-    });
+    const clickMenu = () => clickOpenFopConfig(l);
 
     await clickMenu();
     await expect(l.page.locator('.inner-tab.active .tab-name')).toHaveText('fop.xconf');
@@ -145,6 +147,34 @@ test.describe('workspace FOP configuration (needs real FOP)', () => {
     await clickMenu();
     await expect(l.page.locator('.inner-tab.active .tab-name')).toHaveText('fop.xconf');
     expect(fs.readFileSync(path.join(ws, 'fop.xconf'), 'utf-8')).toContain('<fop version="1.0">');
+    await l.close();
+  });
+
+  test('a configuration file outside the workspace keeps its tab across workspace switches', async () => {
+    const { l, ws } = await setUp();
+    const shared = path.join(tmpDir('fop-e2e-shared-'), 'print.xconf');
+    fs.writeFileSync(shared, '<?xml version="1.0"?>\n<fop version="1.0"/>\n<!-- shared print config -->');
+    const settingsFile = path.join(ws, '.fop-editor-workspace.json');
+    const settings = JSON.parse(fs.readFileSync(settingsFile, 'utf-8'));
+    fs.writeFileSync(settingsFile, JSON.stringify({ ...settings, fopConfigFile: shared }, null, 2));
+
+    await clickOpenFopConfig(l);
+    await expect(l.page.locator('.inner-tab.active .tab-name')).toHaveText('print.xconf');
+
+    // Switch to another workspace (the stubbed folder dialog still returns the same parent) and back
+    await l.page.getByTitle('New Workspace').click();
+    await l.page.getByPlaceholder('Enter workspace name...').fill('other');
+    await l.page.getByRole('button', { name: 'Browse...' }).click();
+    await l.page.getByRole('button', { name: 'Create Workspace' }).click();
+    await expect(l.page.locator('.workspace-name:visible')).toHaveText('other');
+    await l.page.locator('.workspace-tab-name', { hasText: /^ws$/ }).click();
+    await expect(l.page.locator('.workspace-name:visible')).toHaveText('ws');
+
+    // The tab is restored from its absolute path, not from the workspace folder
+    await expect(l.page.locator('.inner-tab .tab-name', { hasText: 'print.xconf' })).toBeVisible();
+    await l.page.locator('.inner-tab', { hasText: 'print.xconf' }).click();
+    await expect(l.page.locator('.monaco-editor .view-lines').first()).toContainText('shared print config');
+    expect(JSON.parse(fs.readFileSync(settingsFile, 'utf-8')).openFiles).toContain(shared);
     await l.close();
   });
 
