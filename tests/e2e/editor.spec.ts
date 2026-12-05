@@ -29,11 +29,15 @@ async function refreshExplorer(l: Launched) {
 
 const tab = (l: Launched, name: string) => l.page.locator('.inner-tab', { hasText: name });
 
-// The visible Monaco editor. Monaco isn't a global; it comes from the AMD loader's module cache.
+// The visible Monaco editor. Bundled Monaco is set on window.monaco under E2E (see monacoSetup.ts);
+// Monaco loaded from the CDN comes from the AMD loader's module cache instead.
 const editorState = (l: Launched) =>
   l.page.evaluate(async () => {
-    const loaded: any = await new Promise(resolve => (window as any).require(['vs/editor/editor.main'], resolve));
-    const monaco = loaded.m || loaded;
+    let monaco: any = (window as any).monaco;
+    if (!monaco) {
+      const loaded: any = await new Promise(resolve => (window as any).require(['vs/editor/editor.main'], resolve));
+      monaco = loaded.m || loaded;
+    }
     const editors = monaco.editor.getEditors();
     const editor = editors.find((e: any) => e.getContainerDomNode().offsetParent !== null);
     const selection = editor.getSelection();
