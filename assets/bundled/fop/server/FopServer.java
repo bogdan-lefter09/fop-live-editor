@@ -30,7 +30,7 @@ public class FopServer {
             initializeFop();
             
             // Signal ready
-            sendResponse(new Response("ready", "FOP Server initialized and ready", null, null));
+            sendResponse(new Response("ready", "FOP Server initialized and ready", null));
             
             // Process commands from stdin
             BufferedReader reader = new BufferedReader(new InputStreamReader(System.in));
@@ -136,11 +136,11 @@ public class FopServer {
             if ("generate".equals(cmd.action)) {
                 generatePdf(cmd);
             } else if ("ping".equals(cmd.action)) {
-                Response resp = new Response("pong", "Server is alive", null, null);
+                Response resp = new Response("pong", "Server is alive", null);
                 resp.requestId = cmd.requestId;
                 sendResponse(resp);
             } else if ("shutdown".equals(cmd.action)) {
-                Response resp = new Response("shutdown", "Shutting down", null, null);
+                Response resp = new Response("shutdown", "Shutting down", null);
                 resp.requestId = cmd.requestId;
                 sendResponse(resp);
                 System.exit(0);
@@ -245,12 +245,12 @@ public class FopServer {
             
             long duration = System.currentTimeMillis() - startTime;
             
-            // Send success response with PDF data
+            // Send success response. The PDF itself is only written to outputPath;
+            // sending its bytes over stdout too would bloat every response.
             Response response = new Response(
                 "success",
                 "PDF generated successfully in " + duration + "ms",
-                cmd.outputPath,
-                pdfBytes
+                cmd.outputPath
             );
             response.requestId = cmd.requestId;
             sendResponse(response);
@@ -292,7 +292,7 @@ public class FopServer {
     }
     
     private static void sendError(String message, String stackTrace, int requestId) {
-        Response response = new Response("error", message, null, null);
+        Response response = new Response("error", message, null);
         response.stackTrace = stackTrace;
         response.requestId = requestId;
         sendResponse(response);
@@ -320,15 +320,13 @@ public class FopServer {
         String status;
         String message;
         String outputPath;
-        byte[] pdfData;
         String stackTrace;
         int requestId;
         
-        Response(String status, String message, String outputPath, byte[] pdfData) {
+        Response(String status, String message, String outputPath) {
             this.status = status;
             this.message = message;
             this.outputPath = outputPath;
-            this.pdfData = pdfData;
         }
     }
 }
