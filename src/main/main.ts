@@ -160,8 +160,8 @@ function createApplicationMenu() {
 }
 
 app.whenReady().then(() => {
-  // Preview PDFs from an earlier run are no longer shown anywhere
-  pdfOutput.clearAllOutputs(app.getPath('userData'));
+  // Preview PDFs of instances that have exited are no longer shown anywhere
+  pdfOutput.clearStaleOutputs(app.getPath('userData'));
 
   createWindow();
 

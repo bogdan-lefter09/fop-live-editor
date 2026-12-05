@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import * as pdfOutput from '../../src/main/pdfOutput';
@@ -12,13 +13,14 @@ const touch = (file: string) => {
 };
 
 describe('workspaceOutputDir', () => {
-  it('gives each workspace its own folder under userData', () => {
+  it("gives each workspace its own folder under this instance's folder", () => {
     const userData = makeTempDir();
     const a = pdfOutput.workspaceOutputDir(userData, path.join(userData, 'ws-a'));
     const b = pdfOutput.workspaceOutputDir(userData, path.join(userData, 'ws-b'));
     expect(a).not.toBe(b);
-    expect(path.dirname(a)).toBe(path.join(userData, pdfOutput.OUTPUT_FOLDER));
-    expect(path.dirname(b)).toBe(path.join(userData, pdfOutput.OUTPUT_FOLDER));
+    // userData/pdf-output/<this process's pid>/<workspace hash>
+    expect(path.dirname(a)).toBe(path.join(userData, pdfOutput.OUTPUT_FOLDER, String(process.pid)));
+    expect(path.dirname(b)).toBe(path.join(userData, pdfOutput.OUTPUT_FOLDER, String(process.pid)));
   });
 
   it('ignores case and a trailing separator, like Windows paths', () => {
@@ -83,22 +85,67 @@ describe('removeOlderOutputs', () => {
   });
 });
 
-describe('clearAllOutputs', () => {
-  it('removes all previews and the old single output.pdf, but nothing else', () => {
+describe('isProcessRunning', () => {
+  it('is true for this process and false for a pid that is not running', () => {
+    expect(pdfOutput.isProcessRunning(process.pid)).toBe(true);
+    expect(pdfOutput.isProcessRunning(deadPid())).toBe(false);
+  });
+});
+
+describe('clearStaleOutputs', () => {
+  const pidDir = (userData: string, pid: number) => path.join(userData, pdfOutput.OUTPUT_FOLDER, String(pid));
+
+  it('keeps the folders of running instances and removes those of exited ones', () => {
     const userData = makeTempDir();
-    const preview = pdfOutput.newOutputPath(pdfOutput.workspaceOutputDir(userData, path.join(userData, 'ws')));
-    touch(preview);
+    const ws = path.join(userData, 'ws');
+    const own = pdfOutput.newOutputPath(pdfOutput.workspaceOutputDir(userData, ws));
+    const dead = deadPid();
+    const stale = pdfOutput.newOutputPath(pdfOutput.workspaceOutputDir(userData, ws, dead));
+    [own, stale].forEach(touch);
+
+    pdfOutput.clearStaleOutputs(userData);
+
+    expect(fs.existsSync(own)).toBe(true);
+    expect(fs.existsSync(pidDir(userData, dead))).toBe(false);
+  });
+
+  it("keeps another running instance's folder", () => {
+    const userData = makeTempDir();
+    const other = pdfOutput.newOutputPath(pdfOutput.workspaceOutputDir(userData, path.join(userData, 'ws'), 4242));
+    touch(other);
+    pdfOutput.clearStaleOutputs(userData, pid => pid === 4242);
+    expect(fs.existsSync(other)).toBe(true);
+  });
+
+  it("never removes this process's folder, whatever the running check says", () => {
+    const userData = makeTempDir();
+    const own = pdfOutput.newOutputPath(pdfOutput.workspaceOutputDir(userData, path.join(userData, 'ws')));
+    touch(own);
+    pdfOutput.clearStaleOutputs(userData, () => false);
+    expect(fs.existsSync(own)).toBe(true);
+  });
+
+  it('removes the old single output.pdf and folders from an earlier layout, but nothing else', () => {
+    const userData = makeTempDir();
+    const oldLayout = path.join(userData, pdfOutput.OUTPUT_FOLDER, '0123456789abcdef', 'preview-1.pdf');
+    touch(oldLayout);
     touch(path.join(userData, 'output.pdf'));
     touch(path.join(userData, 'config.json'));
 
-    pdfOutput.clearAllOutputs(userData);
+    pdfOutput.clearStaleOutputs(userData);
 
-    expect(fs.existsSync(path.join(userData, pdfOutput.OUTPUT_FOLDER))).toBe(false);
+    expect(fs.existsSync(path.dirname(oldLayout))).toBe(false);
     expect(fs.existsSync(path.join(userData, 'output.pdf'))).toBe(false);
     expect(fs.existsSync(path.join(userData, 'config.json'))).toBe(true);
   });
 
   it('is fine when there is nothing to remove', () => {
-    expect(() => pdfOutput.clearAllOutputs(makeTempDir())).not.toThrow();
+    expect(() => pdfOutput.clearStaleOutputs(makeTempDir())).not.toThrow();
   });
 });
+
+// A pid that no running process has: start a process and wait for it to exit
+function deadPid(): number {
+  const { pid } = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf-8' });
+  return pid!;
+}
