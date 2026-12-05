@@ -110,4 +110,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('menu-choose-fop-version', handler);
     return () => ipcRenderer.removeListener('menu-choose-fop-version', handler);
   },
+
+  // Window close: main asks the renderer first (unsaved changes), the renderer answers with respondToAppClose.
+  // The acknowledgement tells main a handler is running, so it waits for the answer instead of closing anyway.
+  onAppCloseRequested: (callback: () => void) => {
+    const handler = () => {
+      ipcRenderer.send('app-close-ack');
+      callback();
+    };
+    ipcRenderer.on('app-close-requested', handler);
+    return () => ipcRenderer.removeListener('app-close-requested', handler);
+  },
+  respondToAppClose: (canClose: boolean) => ipcRenderer.send('app-close-response', canClose),
 });

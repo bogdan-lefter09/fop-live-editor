@@ -106,6 +106,10 @@ test.describe('PDF generation (needs real FOP)', () => {
   test('shows a failure for a broken XML file', async () => {
     const { l, ws } = await openWorkspace(true);
     fs.writeFileSync(path.join(ws, 'xml', 'broken.xml'), '<root><unclosed></root>');
+    // A file written right after the workspace is created can land before the explorer's watcher
+    // runs, so refresh explicitly instead of waiting for it
+    await l.page.locator('.file-tree-item.folder', { hasText: 'xml' }).first().click({ button: 'right' });
+    await l.page.locator('.context-menu-item', { hasText: 'Refresh' }).click();
     await expect(explorerItem(l.page, 'broken.xml')).toBeVisible({ timeout: 10_000 });
     await selectFiles(l, 'broken.xml', 'invoice.xsl');
     await l.page.getByRole('button', { name: /generate/i }).first().click();

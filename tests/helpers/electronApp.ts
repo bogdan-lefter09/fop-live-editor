@@ -80,7 +80,12 @@ export async function launchApp(options: LaunchOptions = {}): Promise<Launched> 
     app,
     page,
     userData,
-    close: () => app.close(),
+    // Ends the test without the unsaved-changes question on window close (destroy() skips the 'close'
+    // event), so a test that leaves an edited file doesn't hang. Tests of that question close the window themselves.
+    close: async () => {
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach(w => w.destroy())).catch(() => {});
+      await app.close().catch(() => {});
+    },
     stubFolderDialog: folder =>
       app.evaluate(({ dialog }, f) => {
         dialog.showOpenDialog = (async () => ({ canceled: f === null, filePaths: f === null ? [] : [f] })) as any;

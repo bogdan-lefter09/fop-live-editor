@@ -10,6 +10,9 @@ interface FileExplorerProps {
   onFilesChanged: () => void;
   onFileRenamed: (oldPath: string, newPath: string) => void;
   onFileDeleted: (filePath: string) => void;
+  // Names of open files with unsaved changes at (or, for a folder, under) these workspace-relative paths.
+  // Deleting them always asks first, even if the user turned delete confirmations off.
+  getUnsavedFiles?: (relativePaths: string[], isFolder: boolean) => string[];
 }
 
 interface ContextMenuState {
@@ -30,7 +33,7 @@ type UndoAction =
   | { type: 'move-file'; oldPath: string; newPath: string };
 
 
-export const FileExplorer = ({ workspace, workspaceFiles, onFileClick, onFilesChanged, onFileRenamed, onFileDeleted }: FileExplorerProps) => {
+export const FileExplorer = ({ workspace, workspaceFiles, onFileClick, onFilesChanged, onFileRenamed, onFileDeleted, getUnsavedFiles }: FileExplorerProps) => {
   const { showToast } = useToast();
   const [contextMenu, setContextMenu] = useState<ContextMenuState>({ show: false, x: 0, y: 0, folderPath: null, filePath: null, type: 'folder', rootFolder: null });
   const [skipDeleteConfirm, setSkipDeleteConfirm] = useState(false);
@@ -43,7 +46,7 @@ export const FileExplorer = ({ workspace, workspaceFiles, onFileClick, onFilesCh
   const [newFileName, setNewFileName] = useState('');
   const [newFolderName, setNewFolderName] = useState('');
   const [error, setError] = useState('');
-  const [deleteConfirm, setDeleteConfirm] = useState<{ show: boolean; filePath: string; fileName: string; isFolder?: boolean; bulkPaths?: string[] }>({ show: false, filePath: '', fileName: '' });
+  const [deleteConfirm, setDeleteConfirm] = useState<{ show: boolean; filePath: string; fileName: string; isFolder?: boolean; bulkPaths?: string[]; unsavedFiles?: string[] }>({ show: false, filePath: '', fileName: '' });
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   // Multi-select support (files only): the set of currently selected file paths,
   // and a ref tracking the order in which files are visible for Shift-click range selection.
@@ -141,11 +144,13 @@ export const FileExplorer = ({ workspace, workspaceFiles, onFileClick, onFilesCh
   };
 
   // Delete a file/folder immediately if the user opted out of confirmations, otherwise show the dialog
+  // Unsaved changes in open files would be lost too, so then the dialog is always shown.
   const requestDelete = (filePath: string, fileName: string, isFolder?: boolean) => {
-    if (skipDeleteConfirm) {
+    const unsavedFiles = getUnsavedFiles?.([filePath], !!isFolder) ?? [];
+    if (skipDeleteConfirm && unsavedFiles.length === 0) {
       performDelete(filePath, fileName, isFolder);
     } else {
-      setDeleteConfirm({ show: true, filePath, fileName, isFolder });
+      setDeleteConfirm({ show: true, filePath, fileName, isFolder, unsavedFiles });
     }
   };
 
@@ -156,11 +161,12 @@ export const FileExplorer = ({ workspace, workspaceFiles, onFileClick, onFilesCh
       if (filePath) requestDelete(filePath, filePath.split('/').pop() || filePath, false);
       return;
     }
-    if (skipDeleteConfirm) {
+    const unsavedFiles = getUnsavedFiles?.(filePaths, false) ?? [];
+    if (skipDeleteConfirm && unsavedFiles.length === 0) {
       filePaths.forEach(filePath => performDelete(filePath, filePath.split('/').pop() || filePath, false));
       setSelectedFiles(new Set());
     } else {
-      setDeleteConfirm({ show: true, filePath: '', fileName: `${filePaths.length} files`, isFolder: false, bulkPaths: filePaths });
+      setDeleteConfirm({ show: true, filePath: '', fileName: `${filePaths.length} files`, isFolder: false, bulkPaths: filePaths, unsavedFiles });
     }
   };
 
@@ -1061,18 +1067,22 @@ export const FileExplorer = ({ workspace, workspaceFiles, onFileClick, onFilesCh
             : deleteConfirm.isFolder ? "Delete Folder" : "Delete File"
         }
         message={
-          deleteConfirm.bulkPaths && deleteConfirm.bulkPaths.length > 1
+          (deleteConfirm.bulkPaths && deleteConfirm.bulkPaths.length > 1
             ? `Are you sure you want to delete ${deleteConfirm.bulkPaths.length} selected files?`
             : deleteConfirm.isFolder
               ? `Are you sure you want to delete folder '${deleteConfirm.fileName}' and all its contents?`
               : `Are you sure you want to delete '${deleteConfirm.fileName}'?`
+          ) + (deleteConfirm.unsavedFiles && deleteConfirm.unsavedFiles.length > 0
+            ? ` Unsaved changes in ${deleteConfirm.unsavedFiles.map(name => `'${name}'`).join(', ')} will be lost.`
+            : '')
         }
         confirmText="Delete"
         cancelText="Cancel"
         onConfirm={handleDeleteConfirm}
         onCancel={handleDeleteCancel}
         isDestructive={true}
-        showSkipOption={true}
+        // "Don't ask again" doesn't apply to losing unsaved changes, so don't offer it then
+        showSkipOption={!deleteConfirm.unsavedFiles?.length}
       />
     </div>
   );

@@ -113,8 +113,9 @@ test('shows a file\'s current content again after its tab was closed', async () 
   await openFile(l, 'a.xml');
   await typeOnLine2(l, ' UNSAVED');
   await openFile(l, 'b.xml');
-  // Closing a dirty tab asks for confirmation; the test helper accepts native dialogs
+  // Closing a dirty tab asks whether to save
   await tab(l, 'a.xml').locator('.tab-close').click();
+  await l.page.getByRole('dialog', { name: 'Unsaved changes' }).getByRole('button', { name: "Don't Save" }).click();
   await expect(tab(l, 'a.xml')).toHaveCount(0);
 
   await openFile(l, 'a.xml');

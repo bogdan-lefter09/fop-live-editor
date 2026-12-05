@@ -13,6 +13,7 @@ import { PdfViewer } from './components/PdfViewer';
 import { LogPanel } from './components/LogPanel';
 import FopSettingsDialog from './components/FopSettingsDialog';
 import SettingsDialog from './components/SettingsDialog';
+import { ChoiceDialog, ChoiceButton } from './components/ChoiceDialog';
 import { useToast } from './context/ToastContext';
 import { Workspace, OpenFile, newModelId } from './types';
 import './App.css';
@@ -105,6 +106,112 @@ function AppContent() {
   useEffect(() => { selectedXmlFileRef.current = selectedXmlFile; }, [selectedXmlFile, selectedXmlFileRef]);
   useEffect(() => { selectedXslFileRef.current = selectedXslFile; }, [selectedXslFile, selectedXslFileRef]);
 
+  // ---- Unsaved changes ----
+  // Only the active workspace has open files. Anything that would drop them (switching or closing the
+  // workspace, closing the window, installing an update) asks first. These helpers read state through
+  // refs so they also work from IPC and menu listeners that are registered once on mount.
+
+  // A question shown in a ChoiceDialog; askChoice resolves with the button the user picked
+  type ChoiceRequest = { title: string; message: string; buttons: ChoiceButton[]; cancelValue: string; resolve: (value: string) => void };
+  const [choiceRequest, setChoiceRequest] = useState<ChoiceRequest | null>(null);
+  const choiceRequestRef = useRef<ChoiceRequest | null>(null);
+
+  const askChoice = <T extends string>(title: string, message: string, buttons: ChoiceButton<T>[], cancelValue: T): Promise<T> =>
+    new Promise<T>(resolve => {
+      // One question at a time: a new one cancels the one that is still open
+      const previous = choiceRequestRef.current;
+      const request: ChoiceRequest = { title, message, buttons, cancelValue, resolve: resolve as (value: string) => void };
+      choiceRequestRef.current = request;
+      setChoiceRequest(request);
+      previous?.resolve(previous.cancelValue);
+    });
+
+  const answerChoice = (value: string) => {
+    const request = choiceRequestRef.current;
+    choiceRequestRef.current = null;
+    setChoiceRequest(null);
+    request?.resolve(value);
+  };
+
+  // Saves files to disk and marks them as saved. Stops and returns false (after showing the error) if one fails.
+  const saveFiles = async (files: OpenFile[]): Promise<boolean> => {
+    for (const file of files) {
+      // For the file in the editor, take the text from the editor itself. The state can be a few
+      // keystrokes behind when Ctrl+S follows typing before React has re-rendered.
+      const editor = editorRef.current;
+      const content: string = editor && isEditorShowing(editor, file) ? editor.getValue() : file.content;
+      try {
+        // Mark file as self-saved so the file watcher doesn't treat it as an external change
+        const normalizedPath = file.path.replace(/\//g, '\\').toLowerCase();
+        recentlySavedPaths.current.add(normalizedPath);
+        // Clear the marker after a timeout in case the watcher event never arrives
+        setTimeout(() => recentlySavedPaths.current.delete(normalizedPath), 5000);
+
+        await window.electronAPI.saveFile(file.path, content);
+      } catch (error) {
+        console.error('Error saving file:', error);
+        showToast(`Failed to save "${file.name}": ${error}`, 'error');
+        return false;
+      }
+      // The saved text is now the file's content; it's still dirty only if it was edited during the save
+      const latest: string = editor && isEditorShowing(editor, file) ? editor.getValue() : content;
+      setOpenFiles(prev => prev.map(f => f.modelId === file.modelId
+        ? { ...f, content: latest, originalContent: content, isDirty: latest !== content }
+        : f));
+    }
+    return true;
+  };
+
+  const unsavedChangesButtons = (count: number): ChoiceButton<'save' | 'discard' | 'cancel'>[] => [
+    { label: count === 1 ? 'Save' : 'Save All', value: 'save', kind: 'primary' },
+    { label: "Don't Save", value: 'discard', kind: 'danger' },
+    { label: 'Cancel', value: 'cancel', kind: 'secondary' },
+  ];
+
+  // Asks to save the active workspace's unsaved files before `action`. Resolves to true if the action can go ahead.
+  const ensureNoUnsavedChanges = async (action: string): Promise<boolean> => {
+    const dirty = openFilesRef.current.filter(f => f.isDirty);
+    if (dirty.length === 0) return true;
+    const list = dirty.map(f => `• ${f.name}`).join('\n');
+    const choice = await askChoice(
+      'Unsaved changes',
+      `${dirty.length === 1 ? 'This file has' : 'These files have'} unsaved changes:\n${list}\n\nSave before ${action}?`,
+      unsavedChangesButtons(dirty.length),
+      'cancel'
+    );
+    if (choice === 'cancel') return false;
+    if (choice === 'discard') return true;
+    return saveFiles(dirty);
+  };
+
+  // Makes another workspace (or none, for the new-workspace form) active, after the unsaved-changes check
+  const switchWorkspace = async (workspaceId: string | null): Promise<boolean> => {
+    if (workspaceId !== activeWorkspaceIdRef.current && !(await ensureNoUnsavedChanges('switching workspace'))) {
+      return false;
+    }
+    setActiveWorkspaceId(workspaceId);
+    return true;
+  };
+
+  // Paths (relative to the workspace, e.g. "xml/a.xml") being deleted -> names of open files under them with unsaved changes
+  const getUnsavedFilesUnder = (relativePaths: string[], isFolder: boolean): string[] => {
+    const workspace = activeWorkspaceRef.current;
+    if (!workspace) return [];
+    const normalize = (p: string) => p.replace(/\//g, '\\').toLowerCase();
+    const targets = relativePaths.map(p => normalize(`${workspace.path}\\${p}`));
+    return openFilesRef.current
+      .filter(f => f.isDirty && targets.some(t => normalize(f.path) === t || (isFolder && normalize(f.path).startsWith(t + '\\'))))
+      .map(f => f.name);
+  };
+
+  // The main process asks before the window closes (close button, Ctrl+Q)
+  useEffect(() => {
+    return window.electronAPI.onAppCloseRequested?.(async () => {
+      const canClose = await ensureNoUnsavedChanges('closing');
+      window.electronAPI.respondToAppClose(canClose);
+    });
+  }, []);
+
   // Load recent workspaces on mount
   useEffect(() => {
     const loadRecentWorkspaces = async () => {
@@ -162,6 +269,41 @@ function AppContent() {
     }
   }, []);
 
+  // Files with an open "changed on disk" question, so repeated change events don't stack dialogs
+  const externalChangePrompts = useRef<Set<string>>(new Set());
+
+  // An open file changed on disk: show the new content. If it has unsaved changes, ask first instead
+  // of overwriting them.
+  const reloadChangedFile = async (file: OpenFile, filePath: string, normalizedPath: string) => {
+    if (file.isDirty) {
+      if (externalChangePrompts.current.has(normalizedPath)) return;
+      externalChangePrompts.current.add(normalizedPath);
+      const choice = await askChoice(
+        'File changed on disk',
+        `"${file.name}" was changed outside the editor, and you have unsaved changes in it.\n\nKeep your version, or reload it from disk and lose your changes?`,
+        [
+          { label: 'Keep My Changes', value: 'keep', kind: 'primary' },
+          { label: 'Reload From Disk', value: 'reload', kind: 'danger' },
+        ],
+        'keep'
+      );
+      externalChangePrompts.current.delete(normalizedPath);
+      // Keeping leaves the file dirty, so saving it later overwrites the version on disk
+      if (choice === 'keep') return;
+    }
+
+    try {
+      const newContent = await window.electronAPI.readFile(filePath);
+      // By modelId: the file's position in the list may have changed while the question was open.
+      // No remount needed: the editor applies the new content to the file's model as an undoable edit.
+      setOpenFiles(files => files.map(f => f.modelId === file.modelId
+        ? { ...f, content: newContent, originalContent: newContent, isDirty: false }
+        : f));
+    } catch (error) {
+      console.error('Failed to reload file:', error);
+    }
+  };
+
   // Listen for file changes (for auto-generate and editor reload)
   useEffect(() => {
     if (!window.electronAPI) return;
@@ -178,28 +320,9 @@ function AppContent() {
       if (recentlySavedPaths.current.has(normalizedChangedPath)) {
         recentlySavedPaths.current.delete(normalizedChangedPath);
       } else {
-        const fileIndex = openFilesRef.current.findIndex(f => f.path.replace(/\//g, '\\').toLowerCase() === normalizedChangedPath);
-
-        if (fileIndex !== -1) {
-          try {
-            const newContent = await window.electronAPI.readFile(data.filePath);
-
-            setOpenFiles(files => {
-              const updated = [...files];
-              updated[fileIndex] = {
-                ...updated[fileIndex],
-                content: newContent,
-                originalContent: newContent,
-                isDirty: false
-              };
-              return updated;
-            });
-            // No remount needed: the editor applies the new content to the file's model as an
-            // undoable edit, so the undo history is kept
-          } catch (error) {
-            console.error('Failed to reload file:', error);
-          }
-        }
+        const openFile = openFilesRef.current.find(f => f.path.replace(/\//g, '\\').toLowerCase() === normalizedChangedPath);
+        // Not awaited: a question about unsaved changes must not hold up auto-generate
+        if (openFile) reloadChangedFile(openFile, data.filePath, normalizedChangedPath);
       }
 
       // Auto-generate PDF if enabled and files are selected
@@ -267,10 +390,13 @@ function AppContent() {
         // Switch to existing workspace
         const existingWorkspace = workspaces.find(w => w.path === folderPath);
         if (existingWorkspace) {
-          setActiveWorkspaceId(existingWorkspace.id);
+          await switchWorkspace(existingWorkspace.id);
         }
         return;
       }
+
+      // The new workspace becomes the active one, which drops the current workspace's open files
+      if (!(await ensureNoUnsavedChanges('opening another workspace'))) return;
 
       // Call IPC to validate/setup folder as workspace
       const result = await window.electronAPI.openFolderAsWorkspace(folderPath);
@@ -297,9 +423,9 @@ function AppContent() {
 
   // Listen for menu events
   useEffect(() => {
-    const handleNewWorkspace = () => {
+    const handleNewWorkspace = async () => {
+      if (!(await switchWorkspace(null))) return;
       setShowWorkspaceForm(true);
-      setActiveWorkspaceId(null);
     };
 
     const handleChooseFopVersion = () => {
@@ -327,7 +453,9 @@ function AppContent() {
     }
   };
 
-  const handleInstallUpdate = () => {
+  const handleInstallUpdate = async () => {
+    // Installing quits the app
+    if (!(await ensureNoUnsavedChanges('installing the update'))) return;
     window.electronAPI.quitAndInstall?.();
   };
 
@@ -412,7 +540,14 @@ function AppContent() {
   };
 
   const handleCloseWorkspace = async (workspaceId: string) => {
-    const workspace = workspaces.find(w => w.id === workspaceId);
+    // Only the active workspace has open files
+    if (workspaceId === activeWorkspaceIdRef.current && !(await ensureNoUnsavedChanges('closing the workspace'))) {
+      return;
+    }
+
+    // Read through refs: they may have changed while the question above was open
+    const currentWorkspaces = workspacesRef.current;
+    const workspace = currentWorkspaces.find(w => w.id === workspaceId);
 
     if (workspace) {
       try {
@@ -422,10 +557,10 @@ function AppContent() {
       }
     }
 
-    const updatedWorkspaces = workspaces.filter(w => w.id !== workspaceId);
+    const updatedWorkspaces = currentWorkspaces.filter(w => w.id !== workspaceId);
     setWorkspaces(updatedWorkspaces);
 
-    if (activeWorkspaceId === workspaceId) {
+    if (activeWorkspaceIdRef.current === workspaceId) {
       if (updatedWorkspaces.length > 0) {
         setActiveWorkspaceId(updatedWorkspaces[0].id);
       } else {
@@ -630,16 +765,29 @@ function AppContent() {
     }
   };
 
-  const handleCloseFile = (index: number) => {
-    const file = openFiles[index];
+  const handleCloseFile = async (closeIndex: number) => {
+    const file = openFiles[closeIndex];
+    if (!file) return;
 
     if (file.isDirty) {
-      const confirmClose = confirm(`${file.name} has unsaved changes. Close anyway?`);
-      if (!confirmClose) return;
+      const choice = await askChoice(
+        'Unsaved changes',
+        `"${file.name}" has unsaved changes. Save before closing?`,
+        unsavedChangesButtons(1),
+        'cancel'
+      );
+      if (choice === 'cancel') return;
+      if (choice === 'save' && !(await saveFiles([file]))) return;
     }
 
-    const newOpenFiles = openFiles.filter((_, i) => i !== index);
-    setOpenFiles(newOpenFiles);
+    // Read through refs and find the tab by modelId: tabs may have changed while the question was open
+    const currentFiles = openFilesRef.current;
+    const index = currentFiles.findIndex(f => f.modelId === file.modelId);
+    if (index === -1) return;
+    const activeFileIndex = activeFileIndexRef.current;
+
+    const newOpenFiles = currentFiles.filter((_, i) => i !== index);
+    setOpenFiles(prev => prev.filter(f => f.modelId !== file.modelId));
 
     if (activeFileIndex === index) {
       if (newOpenFiles.length === 0) {
@@ -749,26 +897,9 @@ function AppContent() {
     if (activeFileIndex === -1) return;
 
     const file = openFiles[activeFileIndex];
-    try {
-      // Mark file as self-saved so file watcher skips remounting the editor (preserves undo history)
-      const normalizedPath = file.path.replace(/\//g, '\\').toLowerCase();
-      recentlySavedPaths.current.add(normalizedPath);
-      // Clear the marker after a timeout in case the watcher event never arrives
-      setTimeout(() => recentlySavedPaths.current.delete(normalizedPath), 5000);
-
-      await window.electronAPI.saveFile(file.path, file.content);
-
-      const updatedFiles = [...openFiles];
-      updatedFiles[activeFileIndex] = {
-        ...file,
-        isDirty: false,
-        originalContent: file.content
-      };
-      setOpenFiles(updatedFiles);
+    // saveFiles shows its own error toast
+    if (await saveFiles([file])) {
       showToast(`Saved "${file.name}"`, 'success');
-    } catch (error) {
-      console.error('Error saving file:', error);
-      showToast(`Failed to save file: ${error}`, 'error');
     }
   };
 
@@ -900,16 +1031,16 @@ function AppContent() {
         workspaces={workspaces}
         activeWorkspaceId={activeWorkspaceId}
         showWorkspaceForm={showWorkspaceForm}
-        onSelectWorkspace={(id) => {
-          setActiveWorkspaceId(id);
+        onSelectWorkspace={async (id) => {
+          if (!(await switchWorkspace(id))) return;
           if (id === null) {
             setShowWorkspaceForm(true);
           }
         }}
         onCloseWorkspace={handleCloseWorkspace}
-        onNewWorkspace={() => {
+        onNewWorkspace={async () => {
+          if (!(await switchWorkspace(null))) return;
           setShowWorkspaceForm(true);
-          setActiveWorkspaceId(null);
         }}
         onCloseWorkspaceForm={() => {
           setShowWorkspaceForm(false);
@@ -986,6 +1117,7 @@ function AppContent() {
                               onFilesChanged={() => loadWorkspaceFiles(workspace.path)}
                               onFileRenamed={handleFileRenamed}
                               onFileDeleted={handleFileDeleted}
+                              getUnsavedFiles={getUnsavedFilesUnder}
                             />
                           )}
                           {showSearch && (
@@ -1066,6 +1198,17 @@ function AppContent() {
           isOpen={showSettings}
           onClose={() => setShowSettings(false)}
         />
+
+        {/* Questions about unsaved changes (see askChoice) */}
+        {choiceRequest && (
+          <ChoiceDialog
+            title={choiceRequest.title}
+            message={choiceRequest.message}
+            buttons={choiceRequest.buttons}
+            cancelValue={choiceRequest.cancelValue}
+            onChoose={answerChoice}
+          />
+        )}
       </div>
     </div>
   );
