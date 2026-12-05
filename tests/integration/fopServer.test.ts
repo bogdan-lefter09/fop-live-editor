@@ -3,6 +3,7 @@ import { ChildProcessWithoutNullStreams, execFileSync, spawn } from 'child_proce
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import zlib from 'zlib';
 import { fopDir, gsonJar, hasFopSetup, javaBin, javacBin, jars as jarsIn, serverSrc } from '../helpers/fopEnv';
 
 // Needs a real FOP 2.x install, a gson jar and a JDK (javac). Uses FOP_DIR / GSON_JAR / FOP_JAVA_HOME (or JAVA_HOME)
@@ -122,6 +123,81 @@ describe.skipIf(!usable)('FopServer (integration)', () => {
     expect((await send({ action: 'ping' })).status).toBe('pong');
   });
 
+  describe('relative resources', () => {
+    // Builds a workspace (xml/ + xsl/ + xsl/images/logo.png) outside the server's working directory.
+    // The stylesheet references the image by a path relative to the xsl folder, like users do.
+    function makeWorkspace(name: string, imageWidth: number) {
+      const ws = path.join(tmp, 'workspaces', name);
+      fs.mkdirSync(path.join(ws, 'xml'), { recursive: true });
+      fs.mkdirSync(path.join(ws, 'xsl', 'images'), { recursive: true });
+      fs.writeFileSync(path.join(ws, 'xml', 'doc.xml'), '<doc><title>Hello</title></doc>');
+      fs.writeFileSync(path.join(ws, 'xsl', 'doc.xsl'), `<?xml version="1.0"?>
+<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:fo="http://www.w3.org/1999/XSL/Format">
+  <xsl:template match="/">
+    <fo:root>
+      <fo:layout-master-set>
+        <fo:simple-page-master master-name="A4" page-width="210mm" page-height="297mm" margin="20mm">
+          <fo:region-body/>
+        </fo:simple-page-master>
+      </fo:layout-master-set>
+      <fo:page-sequence master-reference="A4">
+        <fo:flow flow-name="xsl-region-body">
+          <fo:block><fo:external-graphic src="images/logo.png"/></fo:block>
+          <fo:block><xsl:value-of select="doc/title"/></fo:block>
+        </fo:flow>
+      </fo:page-sequence>
+    </fo:root>
+  </xsl:template>
+</xsl:stylesheet>`);
+      writePng(path.join(ws, 'xsl', 'images', 'logo.png'), imageWidth, 1);
+      return ws;
+    }
+
+    const generateIn = (ws: string, name: string) =>
+      send({
+        action: 'generate',
+        xmlPath: path.join(ws, 'xml', 'doc.xml'),
+        xslPath: path.join(ws, 'xsl', 'doc.xsl'),
+        outputPath: path.join(tmp, name),
+        // What the app sends: the workspace's xsl folder
+        workingDir: path.join(ws, 'xsl'),
+      });
+
+    // Widths of the image XObjects in a PDF written by FOP (their dictionaries are not compressed)
+    const imageWidths = (pdfName: string) =>
+      [...fs.readFileSync(path.join(tmp, pdfName)).toString('latin1').matchAll(/\/Subtype\s*\/Image[\s\S]{0,200}?\/Width\s+(\d+)/g)]
+        .map(m => Number(m[1]));
+
+    it('resolves fo:external-graphic relative to the workspace, not the server folder', async () => {
+      // The server runs in tmp, so a relative "images/logo.png" only works if the workspace is the base
+      const ws = makeWorkspace('ws-a', 3);
+      expect(fs.existsSync(path.join(tmp, 'images', 'logo.png'))).toBe(false);
+      const res = await generateIn(ws, 'rel-a.pdf');
+      expect(res.status).toBe('success');
+      expect(imageWidths('rel-a.pdf')).toEqual([3]);
+    });
+
+    it('uses each workspace\'s own image when two workspaces use the same relative path', async () => {
+      const a = makeWorkspace('ws-b1', 4);
+      const b = makeWorkspace('ws-b2', 5);
+      expect((await generateIn(a, 'rel-b1.pdf')).status).toBe('success');
+      expect((await generateIn(b, 'rel-b2.pdf')).status).toBe('success');
+      expect((await generateIn(a, 'rel-b1-again.pdf')).status).toBe('success');
+      expect(imageWidths('rel-b1.pdf')).toEqual([4]);
+      expect(imageWidths('rel-b2.pdf')).toEqual([5]);
+      expect(imageWidths('rel-b1-again.pdf')).toEqual([4]);
+    });
+
+    it('picks up an image that changed on disk since the last generation', async () => {
+      const ws = makeWorkspace('ws-c', 6);
+      expect((await generateIn(ws, 'rel-c1.pdf')).status).toBe('success');
+      writePng(path.join(ws, 'xsl', 'images', 'logo.png'), 7, 1);
+      expect((await generateIn(ws, 'rel-c2.pdf')).status).toBe('success');
+      expect(imageWidths('rel-c1.pdf')).toEqual([6]);
+      expect(imageWidths('rel-c2.pdf')).toEqual([7]);
+    });
+  });
+
   it('shuts down on request and can be started again', async () => {
     const exited = new Promise<number | null>(resolve => proc.once('exit', code => resolve(code)));
     expect((await send({ action: 'shutdown' })).status).toBe('shutdown');
@@ -139,3 +215,37 @@ describe('FopServer prerequisites', () => {
 
 
 
+
+// Writes a solid grey 8-bit greyscale PNG of the given size
+function writePng(file: string, width: number, height: number) {
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc32 = (buf: Buffer) => {
+    let c = 0xffffffff;
+    for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([len, body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 0; // greyscale
+  const rows = Buffer.concat(Array.from({ length: height }, () => Buffer.concat([Buffer.from([0]), Buffer.alloc(width, 0x80)])));
+  fs.writeFileSync(file, Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', zlib.deflateSync(rows)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]));
+}
