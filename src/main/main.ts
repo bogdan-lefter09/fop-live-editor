@@ -742,11 +742,15 @@ ipcMain.handle('generate-pdf', async (_event, workspacePath: string, xmlPath: st
       throw new Error(`XSL file not found: ${xslPath}`);
     }
 
+    // The workspace's fop.xconf (or the file set in its settings), if any
+    const configPath = ops.resolveFopConfig(workspacePath);
+
     // Send initial log
     if (mainWindow) {
       mainWindow.webContents.send('generation-log', `Starting FOP generation...\n`);
       mainWindow.webContents.send('generation-log', `XML: ${xmlPath}\n`);
       mainWindow.webContents.send('generation-log', `XSL: ${xslPath}\n`);
+      mainWindow.webContents.send('generation-log', `FOP config: ${configPath ?? '(none, FOP defaults)'}\n`);
       mainWindow.webContents.send('generation-log', `Output: ${outputPdf}\n`);
       mainWindow.webContents.send('generation-log', `Working dir: ${xslFolder}\n\n`);
     }
@@ -757,7 +761,8 @@ ipcMain.handle('generate-pdf', async (_event, workspacePath: string, xmlPath: st
       xmlPath,
       xslPath,
       outputPath: outputPdf,
-      workingDir: xslFolder
+      workingDir: xslFolder,
+      configPath
     });
 
     if (response.status === 'success') {

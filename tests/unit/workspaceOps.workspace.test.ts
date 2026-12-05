@@ -48,6 +48,17 @@ describe('createWorkspace', () => {
     expect(read(workspacePath, 'xsl/a.xsl')).toBe('<x/>');
   });
 
+  it('adds a commented example fop.xconf that configures nothing yet', () => {
+    const { workspacePath } = ops.createWorkspace(makeTempDir(), 'ws');
+    const xconf = read(workspacePath, ops.FOP_CONFIG_FILE);
+    expect(xconf).toBe(ops.EXAMPLE_FOP_CONFIG);
+    expect(xconf).toContain('<directory recursive="true">fonts</directory>');
+    // With the comments removed, no font or other setting is left
+    const active = xconf.replace(/<!--[\s\S]*?-->/g, '');
+    expect(active).not.toMatch(/<(directory|font |auto-detect|base|font-base)\b/);
+    expect(ops.resolveFopConfig(workspacePath)).toBe(path.join(workspacePath, 'fop.xconf'));
+  });
+
   it('ignores a missing examples path', () => {
     const parent = makeTempDir();
     expect(() => ops.createWorkspace(parent, 'ws', path.join(parent, 'nope'))).not.toThrow();
@@ -104,6 +115,20 @@ describe('workspace settings', () => {
     const settings = { workspaceName: 'w', selectedXmlFile: 'a.xml', selectedXslFile: 'b.xsl', autoGenerate: true, openFiles: ['xml/a.xml'] };
     expect(ops.saveWorkspaceSettings(ws, settings)).toEqual({ success: true });
     expect(ops.loadWorkspaceSettings(ws)).toEqual(settings);
+  });
+
+  it('keeps settings set by hand (fopConfigFile) when saving', () => {
+    const ws = makeWorkspace();
+    write(ws, CONFIG, JSON.stringify({ workspaceName: 'w', autoGenerate: false, fopConfigFile: 'conf/print.xconf' }));
+    ops.saveWorkspaceSettings(ws, { workspaceName: 'w', autoGenerate: true, openFiles: [] });
+    expect(ops.loadWorkspaceSettings(ws)).toEqual({ workspaceName: 'w', autoGenerate: true, openFiles: [], fopConfigFile: 'conf/print.xconf' });
+  });
+
+  it('overwrites a corrupt config when saving', () => {
+    const ws = makeWorkspace();
+    write(ws, CONFIG, '{not json');
+    ops.saveWorkspaceSettings(ws, { workspaceName: 'w' });
+    expect(ops.loadWorkspaceSettings(ws)).toEqual({ workspaceName: 'w' });
   });
 
   it('throws on a corrupt config', () => {
@@ -247,5 +272,51 @@ describe('validateJreDirectory', () => {
     expect(ops.validateJreDirectory(dir).error).toBe('No bin/java.exe found in this directory');
     write(dir, 'bin/java.exe');
     expect(ops.validateJreDirectory(dir)).toEqual({ valid: true });
+  });
+});
+
+describe('resolveFopConfig', () => {
+  it('returns null without a configuration file', () => {
+    expect(ops.resolveFopConfig(makeWorkspace())).toBeNull();
+  });
+
+  it('uses fop.xconf in the workspace root', () => {
+    const ws = makeWorkspace();
+    const file = write(ws, 'fop.xconf', '<fop version="1.0"/>');
+    expect(ops.resolveFopConfig(ws)).toBe(file);
+  });
+
+  it('ignores a folder called fop.xconf', () => {
+    const ws = makeWorkspace();
+    fs.mkdirSync(path.join(ws, 'fop.xconf'));
+    expect(ops.resolveFopConfig(ws)).toBeNull();
+  });
+
+  it('prefers fopConfigFile from the settings, relative to the workspace or absolute', () => {
+    const ws = makeWorkspace();
+    write(ws, 'fop.xconf', '<fop version="1.0"/>');
+    const relative = write(ws, 'conf/print.xconf', '<fop version="1.0"/>');
+    write(ws, CONFIG, JSON.stringify({ fopConfigFile: 'conf/print.xconf' }));
+    expect(ops.resolveFopConfig(ws)).toBe(relative);
+
+    const absolute = write(makeTempDir(), 'shared.xconf', '<fop version="1.0"/>');
+    write(ws, CONFIG, JSON.stringify({ fopConfigFile: absolute }));
+    expect(ops.resolveFopConfig(ws)).toBe(absolute);
+  });
+
+  it('fails if fopConfigFile points to a missing file instead of silently ignoring it', () => {
+    const ws = makeWorkspace();
+    write(ws, 'fop.xconf', '<fop version="1.0"/>');
+    write(ws, CONFIG, JSON.stringify({ fopConfigFile: 'missing.xconf' }));
+    expect(() => ops.resolveFopConfig(ws)).toThrow(`FOP configuration file not found: ${path.join(ws, 'missing.xconf')}`);
+  });
+
+  it('falls back to fop.xconf when the settings are unreadable or fopConfigFile is blank', () => {
+    const ws = makeWorkspace();
+    const file = write(ws, 'fop.xconf', '<fop version="1.0"/>');
+    write(ws, CONFIG, '{not json');
+    expect(ops.resolveFopConfig(ws)).toBe(file);
+    write(ws, CONFIG, JSON.stringify({ fopConfigFile: '  ' }));
+    expect(ops.resolveFopConfig(ws)).toBe(file);
   });
 });

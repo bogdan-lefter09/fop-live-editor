@@ -149,6 +149,7 @@ export function createWorkspace(parentFolder: string, workspaceName: string, exa
     JSON.stringify(workspaceConfig, null, 2),
     'utf-8'
   );
+  fs.writeFileSync(path.join(workspacePath, FOP_CONFIG_FILE), EXAMPLE_FOP_CONFIG, 'utf-8');
 
   if (examplesPath && fs.existsSync(examplesPath)) {
     copyFlatFolder(path.join(examplesPath, 'xml'), xmlFolder);
@@ -206,11 +207,83 @@ export function loadWorkspaceSettings(workspacePath: string) {
   return JSON.parse(fs.readFileSync(configPath, 'utf-8'));
 }
 
+/**
+ * Writes the workspace settings. Keys the renderer doesn't manage (such as fopConfigFile, which users
+ * set by hand) are kept from the existing file.
+ */
 export function saveWorkspaceSettings(workspacePath: string, settings: unknown) {
   const configPath = path.join(workspacePath, '.fop-editor-workspace.json');
-  fs.writeFileSync(configPath, JSON.stringify(settings, null, 2), 'utf-8');
+  let existing: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) existing = parsed;
+  } catch {
+    // No file yet, or not valid JSON: write the new settings as they are
+  }
+  fs.writeFileSync(configPath, JSON.stringify({ ...existing, ...(settings as object) }, null, 2), 'utf-8');
   return { success: true };
 }
+
+/** FOP configuration file FOP Live Editor looks for in a workspace's root folder */
+export const FOP_CONFIG_FILE = 'fop.xconf';
+
+/**
+ * The FOP configuration file for a workspace, or null to use FOP's defaults:
+ * - fopConfigFile from the workspace settings, if set (relative to the workspace, or absolute);
+ * - otherwise fop.xconf in the workspace root, if it exists.
+ * Throws if fopConfigFile is set but the file doesn't exist, rather than silently ignoring it.
+ */
+export function resolveFopConfig(workspacePath: string): string | null {
+  let configured: unknown;
+  try {
+    configured = loadWorkspaceSettings(workspacePath).fopConfigFile;
+  } catch {
+    // Unreadable settings: fall back to the default file
+  }
+  if (typeof configured === 'string' && configured.trim()) {
+    const file = path.resolve(workspacePath, configured.trim());
+    if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
+      throw new Error(`FOP configuration file not found: ${file} (set as fopConfigFile in .fop-editor-workspace.json)`);
+    }
+    return file;
+  }
+  const defaultFile = path.join(workspacePath, FOP_CONFIG_FILE);
+  return fs.existsSync(defaultFile) && fs.statSync(defaultFile).isFile() ? defaultFile : null;
+}
+
+/** Commented example written to new workspaces. Everything is commented out, so it changes nothing until edited. */
+export const EXAMPLE_FOP_CONFIG = `<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  FOP configuration for this workspace. FOP Live Editor uses it for every PDF generated here,
+  and picks up changes on the next generation.
+
+  Relative paths in this file resolve against this file's folder. Relative paths in the FO
+  (fo:external-graphic and so on) resolve against the xsl/ folder unless <base> is set.
+
+  Reference: https://xmlgraphics.apache.org/fop/2.11/configuration.html
+-->
+<fop version="1.0">
+  <renderers>
+    <renderer mime="application/pdf">
+      <fonts>
+        <!-- Register every font in a folder next to this file, for example fonts/:
+        <directory recursive="true">fonts</directory>
+        -->
+
+        <!-- Or one font under a name of your choice, used as font-family="Corporate" in the FO:
+        <font embed-url="fonts/Corporate-Regular.ttf">
+          <font-triplet name="Corporate" style="normal" weight="normal"/>
+        </font>
+        -->
+
+        <!-- Or let FOP find the fonts installed on this computer:
+        <auto-detect/>
+        -->
+      </fonts>
+    </renderer>
+  </renderers>
+</fop>
+`;
 
 export function createFile(workspacePath: string, folderName: string, fileName: string) {
   assertValidName(fileName, 'Filename');

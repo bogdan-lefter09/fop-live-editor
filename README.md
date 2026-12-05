@@ -69,6 +69,15 @@ Download Apache FOP 2.11 binary distribution from [Apache FOP Downloads](https:/
 4. **Generate PDF** - Click "Generate PDF" or enable auto-generate on save
 5. **File Operations** - Right-click in explorer to create/rename/delete files and folders
 
+### FOP configuration (fonts, PDF/A, ...)
+
+If the workspace folder contains a `fop.xconf`, FOP uses it for every PDF generated in that workspace. Use it to register custom fonts, produce PDF/A or PDF/UA, or set the target resolution. See the [FOP configuration reference](https://xmlgraphics.apache.org/fop/2.11/configuration.html). New workspaces get a commented example that shows how to register a font folder.
+
+- Relative paths in `fop.xconf` (`<base>`, `<font-base>`, font `<directory>` and `embed-url`) resolve against the folder that contains `fop.xconf`.
+- Relative paths in the FO, such as `fo:external-graphic` images, still resolve against the `xsl/` folder, unless `fop.xconf` sets `<base>`.
+- Changes to `fop.xconf` apply on the next generation, without restarting the app.
+- To use a configuration file somewhere else, set `fopConfigFile` in the workspace's `.fop-editor-workspace.json`. The path can be relative to the workspace or absolute, for example `"fopConfigFile": "config/print.xconf"`.
+
 ## Project Structure
 
 ```

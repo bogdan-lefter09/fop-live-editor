@@ -42,6 +42,8 @@ declare global {
       selectedXslFile: string;
       autoGenerate: boolean;
       openFiles: string[];
+      // Set by hand: FOP configuration file, relative to the workspace or absolute (default: fop.xconf)
+      fopConfigFile?: string;
     }>;
     saveWorkspaceSettings: (workspacePath: string, settings: any) => Promise<{
       success: boolean;
