@@ -5,6 +5,8 @@ import javax.xml.transform.sax.SAXResult;
 import javax.xml.transform.stream.StreamSource;
 import java.io.*;
 import java.nio.file.*;
+import java.util.HashMap;
+import java.util.Map;
 import com.google.gson.*;
 
 /**
@@ -13,7 +15,13 @@ import com.google.gson.*;
  */
 public class FopServer {
     private static final Gson gson = new Gson();
-    private static FopFactory fopFactory;
+    // FOP resolves relative URIs in the FO (fo:external-graphic, fonts, ...) against the factory's
+    // base URI, and in FOP 2.x that is fixed when the factory is created. So we keep one factory per
+    // base directory (the workspace's xsl folder) instead of one for the whole process.
+    private static final Map<String, FopFactory> fopFactories = new HashMap<String, FopFactory>();
+    // Set when only the pre-2.0 API is available. Those versions take the base URL per user agent,
+    // so one factory is shared and setBaseURL is called on each request.
+    private static boolean legacyFopApi = false;
     private static TransformerFactory transformerFactory;
     
     public static void main(String[] args) {
@@ -42,34 +50,9 @@ public class FopServer {
     }
     
     private static void initializeFop() throws Exception {
-        // Create FOP factory - try different methods based on available APIs
-        File baseDir = new File(System.getProperty("user.dir"));
-        
-        try {
-            // Try FOP 2.x API with URI (preferred, works at compile time)
-            fopFactory = FopFactory.newInstance(baseDir.toURI());
-        } catch (NoSuchMethodError e1) {
-            try {
-                // Try FOP 2.x API with File parameter (works at compile time)
-                fopFactory = FopFactory.newInstance(baseDir);
-            } catch (NoSuchMethodError e2) {
-                // For older FOP versions, use reflection to avoid compilation issues
-                try {
-                    // Try parameterless newInstance method for older FOP versions
-                    java.lang.reflect.Method method = FopFactory.class.getMethod("newInstance", (Class<?>[]) null);
-                    fopFactory = (FopFactory) method.invoke(null, (Object[]) null);
-                } catch (Exception e3) {
-                    try {
-                        // Try alternative older API
-                        java.lang.reflect.Method method = FopFactory.class.getMethod("newInstance", new Class[0]);
-                        fopFactory = (FopFactory) method.invoke(null, new Object[0]);
-                    } catch (Exception e4) {
-                        throw new Exception("Unable to create FOP factory - no compatible API found for this FOP version. " +
-                                          "Tried URI-based, File-based, and parameterless newInstance methods.", e4);
-                    }
-                }
-            }
-        }
+        // Create a factory up front so FOP's classes are loaded and API problems show up at startup.
+        // Requests without a working directory also use this one.
+        getFopFactory(new File(System.getProperty("user.dir")));
         
         // Create transformer factory
         transformerFactory = TransformerFactory.newInstance();
@@ -91,6 +74,58 @@ public class FopServer {
             transformerFactory.setAttribute("http://javax.xml.XMLConstants/property/accessExternalSchema", "all");
         } catch (Exception e) {
             // Ignore if not supported
+        }
+    }
+    
+    /** Returns the cached factory for baseDir, creating it on first use. */
+    private static FopFactory getFopFactory(File baseDir) throws Exception {
+        String key = legacyFopApi ? "" : baseDir.getCanonicalPath();
+        FopFactory factory = fopFactories.get(key);
+        if (factory == null) {
+            factory = createFopFactory(baseDir);
+            fopFactories.put(legacyFopApi ? "" : key, factory);
+        }
+        return factory;
+    }
+    
+    private static FopFactory createFopFactory(File baseDir) throws Exception {
+        try {
+            // FOP 2.x: relative URIs resolve against this base URI
+            return FopFactory.newInstance(baseDir.toURI());
+        } catch (NoSuchMethodError e1) {
+            // Pre-2.0 FOP: parameterless newInstance, base URL is set on each user agent instead.
+            // Called through reflection because that method doesn't exist in the FOP we compile against.
+            try {
+                java.lang.reflect.Method method = FopFactory.class.getMethod("newInstance");
+                FopFactory factory = (FopFactory) method.invoke(null);
+                legacyFopApi = true;
+                return factory;
+            } catch (Exception e2) {
+                throw new Exception("Unable to create FOP factory - no compatible API found for this FOP version. " +
+                                  "Tried FopFactory.newInstance(URI) and the parameterless newInstance().", e2);
+            }
+        }
+    }
+    
+    /** Pre-2.0 FOP only: set the base URL on the user agent, through reflection. */
+    private static void setLegacyBaseUrl(FOUserAgent userAgent, File baseDir) {
+        try {
+            java.lang.reflect.Method method = userAgent.getClass().getMethod("setBaseURL", String.class);
+            method.invoke(userAgent, baseDir.toURI().toString());
+        } catch (Exception e) {
+            // Not available: relative resources fall back to FOP's default resolution
+        }
+    }
+    
+    /**
+     * Drops FOP's cached images so that an image edited on disk shows up in the next preview.
+     * Images are re-read on each generation, which is what a live editor needs.
+     */
+    private static void clearImageCache(FopFactory factory) {
+        try {
+            factory.getImageManager().getCache().clearCache();
+        } catch (Throwable t) {
+            // Older FOP/xmlgraphics versions without this API: keep the cache
         }
     }
     
@@ -140,17 +175,25 @@ public class FopServer {
                 return;
             }
             
-            // Set working directory if provided (for relative imports in XSL)
+            // The working directory (the workspace's xsl folder) is the base for relative URIs:
+            // images and other resources referenced from the FO, and document() calls in the XSLT.
             File workingDirectory = null;
             if (cmd.workingDir != null) {
-                workingDirectory = new File(cmd.workingDir);
-                if (workingDirectory.exists() && workingDirectory.isDirectory()) {
-                    System.setProperty("user.dir", cmd.workingDir);
+                File dir = new File(cmd.workingDir);
+                if (dir.isDirectory()) {
+                    workingDirectory = dir;
                 }
             }
+            File baseDir = workingDirectory != null ? workingDirectory : new File(System.getProperty("user.dir"));
+            
+            FopFactory fopFactory = getFopFactory(baseDir);
+            clearImageCache(fopFactory);
             
             // Create FOP user agent
             FOUserAgent foUserAgent = fopFactory.newFOUserAgent();
+            if (legacyFopApi) {
+                setLegacyBaseUrl(foUserAgent, baseDir);
+            }
             
             // Create FOP instance
             Fop fop = fopFactory.newFop(MimeConstants.MIME_PDF, foUserAgent, pdfOutputStream);
@@ -163,11 +206,11 @@ public class FopServer {
             
             // Set URI resolver for the transformer to resolve relative imports
             if (workingDirectory != null) {
-                final File baseDir = workingDirectory;
+                final File resolverBaseDir = workingDirectory;
                 transformer.setURIResolver(new javax.xml.transform.URIResolver() {
                     public Source resolve(String href, String base) throws TransformerException {
                         try {
-                            File resolvedFile = new File(baseDir, href);
+                            File resolvedFile = new File(resolverBaseDir, href);
                             if (!resolvedFile.exists()) {
                                 resolvedFile = new File(href);
                             }
