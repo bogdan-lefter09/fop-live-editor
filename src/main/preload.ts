@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  // True when running under the E2E tests (set by tests/helpers/electronApp.ts)
+  isE2E: process.env.FOP_EDITOR_E2E === '1',
   ping: () => ipcRenderer.invoke('ping'),
   selectFolder: () => ipcRenderer.invoke('select-folder'),
   getFiles: (folderPath: string, extension: string) => ipcRenderer.invoke('get-files', folderPath, extension),

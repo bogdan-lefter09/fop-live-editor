@@ -5,6 +5,7 @@ import type { FileTreeItem } from './types';
 declare global {
   interface Window {
     electronAPI: {
+      isE2E: boolean;
       ping: () => Promise<string>;
       selectFolder: () => Promise<string | null>;
       getFiles: (folderPath: string, extension: string) => Promise<string[]>;

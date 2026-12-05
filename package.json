@@ -61,6 +61,7 @@
     "chokidar": "^3.5.3",
     "electron-store": "^8.1.0",
     "electron-updater": "^6.6.2",
+    "monaco-editor": "0.55.1",
     "pdfjs-dist": "^5.4.394",
     "react": "^18.2.0",
     "react-dom": "^18.2.0"
