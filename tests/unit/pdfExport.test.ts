@@ -115,6 +115,41 @@ describe('copyForViewer', () => {
   });
 });
 
+describe('snapshotForSave', () => {
+  it('saves the PDF that was shown even if a regeneration deletes the preview while the dialog is open', () => {
+    const userData = makeTempDir();
+    const preview = makePreview(userData, '%PDF shown');
+    const snapshot = pdfExport.snapshotForSave(userData, preview);
+
+    // Auto-generate runs while the save dialog is open: a new preview replaces the old one
+    const newer = makePreview(userData, '%PDF newer');
+    pdfOutput.removeOlderOutputs(newer);
+    expect(fs.existsSync(preview)).toBe(false);
+    expect(fs.existsSync(snapshot)).toBe(true);
+
+    const dest = path.join(makeTempDir(), 'invoice.pdf');
+    pdfExport.exportPdf(snapshot, dest);
+    expect(fs.readFileSync(dest, 'utf-8')).toBe('%PDF shown');
+
+    pdfExport.discardSnapshot(snapshot);
+    expect(fs.existsSync(path.dirname(snapshot))).toBe(false);
+    expect(fs.existsSync(newer)).toBe(true);
+  });
+
+  it("is taken inside this instance's preview folder, so it is never left behind for good", () => {
+    const userData = makeTempDir();
+    const preview = makePreview(userData);
+    const snapshot = pdfExport.snapshotForSave(userData, preview, 999999);
+    expect(snapshot.startsWith(path.join(userData, pdfOutput.OUTPUT_FOLDER, '999999') + path.sep)).toBe(true);
+    pdfOutput.clearStaleOutputs(userData, () => false);
+    expect(fs.existsSync(snapshot)).toBe(false);
+  });
+
+  it('discardSnapshot ignores a snapshot that is already gone', () => {
+    expect(() => pdfExport.discardSnapshot(path.join(makeTempDir(), 'gone', 'x.pdf'))).not.toThrow();
+  });
+});
+
 describe('defaultSaveFolder', () => {
   it('uses the last folder saved to for this workspace', () => {
     const ws = makeTempDir();

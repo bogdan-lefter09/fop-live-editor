@@ -796,12 +796,18 @@ ipcMain.handle('save-pdf-as', async (_event, workspacePath: string, pdfPath: str
     defaultPath: path.join(pdfExport.defaultSaveFolder(lastFolders, workspacePath), pdfExport.suggestedPdfName(xmlFile)),
     filters: [{ name: 'PDF files', extensions: ['pdf'] }],
   };
-  const result = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options);
-  if (result.canceled || !result.filePath) return null;
+  // A regeneration while the dialog is open deletes the preview, so save from a snapshot of it
+  const snapshot = pdfExport.snapshotForSave(userData, pdfPath);
+  try {
+    const result = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options);
+    if (result.canceled || !result.filePath) return null;
 
-  pdfExport.exportPdf(pdfPath, result.filePath);
-  store.set('pdfExportFolders', { ...lastFolders, [pdfExport.workspaceKey(workspacePath)]: path.dirname(result.filePath) });
-  return { filePath: result.filePath };
+    pdfExport.exportPdf(snapshot, result.filePath);
+    store.set('pdfExportFolders', { ...lastFolders, [pdfExport.workspaceKey(workspacePath)]: path.dirname(result.filePath) });
+    return { filePath: result.filePath };
+  } finally {
+    pdfExport.discardSnapshot(snapshot);
+  }
 });
 
 // Open a generated preview PDF in the system's PDF viewer. The viewer gets a copy, so regenerating

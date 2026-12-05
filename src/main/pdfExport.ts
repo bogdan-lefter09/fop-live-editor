@@ -6,6 +6,8 @@ import { OUTPUT_FOLDER } from './pdfOutput';
 
 /** Folder, inside this instance's preview folder, for copies handed to the system PDF viewer. */
 const VIEWER_FOLDER = 'open';
+/** Folder, inside this instance's preview folder, for snapshots taken while the Save PDF As dialog is open. */
+const SAVE_FOLDER = 'save';
 
 const normalize = (p: string) => path.resolve(p).replace(/[\\/]+$/, '').toLowerCase();
 
@@ -51,7 +53,29 @@ export function exportPdf(source: string, dest: string): void {
  * so clearStaleOutputs removes them once the instance has exited.
  */
 export function copyForViewer(userDataPath: string, source: string, fileName: string, pid: number = process.pid): string {
-  const root = path.join(userDataPath, OUTPUT_FOLDER, String(pid), VIEWER_FOLDER);
+  return copyIntoOwnFolder(path.join(userDataPath, OUTPUT_FOLDER, String(pid), VIEWER_FOLDER), source, fileName);
+}
+
+/**
+ * Copies a preview PDF aside before the Save PDF As dialog opens. While the dialog is open, a
+ * regeneration (auto-generate after an outside change) may delete the preview, so the save copies
+ * from this snapshot instead: the user gets exactly the PDF they were looking at.
+ * Remove it with discardSnapshot once the save is done or cancelled.
+ */
+export function snapshotForSave(userDataPath: string, source: string, pid: number = process.pid): string {
+  return copyIntoOwnFolder(path.join(userDataPath, OUTPUT_FOLDER, String(pid), SAVE_FOLDER), source, path.basename(source));
+}
+
+/** Removes a snapshot taken by snapshotForSave, with its folder. Never throws. */
+export function discardSnapshot(snapshotPath: string): void {
+  try {
+    fs.rmSync(path.dirname(snapshotPath), { recursive: true, force: true });
+  } catch {
+    // Left over; clearStaleOutputs removes it once this instance has exited
+  }
+}
+
+function copyIntoOwnFolder(root: string, source: string, fileName: string): string {
   fs.mkdirSync(root, { recursive: true });
   const dir = fs.mkdtempSync(path.join(root, 'v'));
   const dest = path.join(dir, path.basename(fileName));
