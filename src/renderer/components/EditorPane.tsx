@@ -44,8 +44,9 @@ export const EditorPane = ({
 }: EditorPaneProps) => {
   const activeFile = activeFileIndex >= 0 ? openFiles[activeFileIndex] : null;
   const monacoRef = useRef<any>(null);
-  // Set once Monaco has loaded, so the markers effect runs then too
-  const [monacoReady, setMonacoReady] = useState(false);
+  // Counts editor mounts, so the markers effect runs after each one. The editor unmounts when the last
+  // tab closes and mounts again for the next file, whose model only exists once the editor has mounted.
+  const [editorMounts, setEditorMounts] = useState(0);
 
   // Mark the lines that the last generation's errors and warnings point to. A file's model only exists
   // once its tab has been shown, so this also runs when the active tab changes (the editor creates the
@@ -60,7 +61,7 @@ export const EditorPane = ({
       if (!model || model.isDisposed()) continue;
       monaco.editor.setModelMarkers(model, MARKER_OWNER, markersForFile(diagnostics, file.path, model, monaco.MarkerSeverity));
     }
-  }, [diagnostics, openFilesKey, activeFileIndex, monacoReady]);
+  }, [diagnostics, openFilesKey, activeFileIndex, editorMounts]);
 
   // Dispose of the models of files that are no longer open (closed tabs, other workspace), so a file
   // opened again starts from its current content. Runs after the editor has switched to the new
@@ -124,7 +125,7 @@ export const EditorPane = ({
             onChange={onEditorChange}
             onMount={(editor, monaco) => {
               monacoRef.current = monaco;
-              setMonacoReady(true);
+              setEditorMounts(n => n + 1);
               onEditorMount(editor);
             }}
             options={{

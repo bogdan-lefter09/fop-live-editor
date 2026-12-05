@@ -89,6 +89,22 @@ test.describe('errors and warnings at their file and line (needs real FOP)', () 
     await l.close();
   });
 
+  test('marks a file opened from the problems list after all tabs were closed', async () => {
+    const { l } = await setUp();
+    // Mount the editor once, then close every tab so it unmounts
+    await explorerItem(l.page, 'doc.xml').click();
+    await expect(l.page.locator('.monaco-editor .view-lines')).toBeVisible({ timeout: 30_000 });
+    await l.page.locator('.inner-tab', { hasText: 'doc.xml' }).locator('.tab-close').click();
+    await expect(l.page.locator('.inner-tab')).toHaveCount(0);
+
+    await generate(l);
+    await expect(l.page.locator('.pdf-placeholder', { hasText: 'PDF Generation Failed' })).toBeVisible({ timeout: 60_000 });
+    await problems(l).getByRole('button', { name: /xsl\/doc\.xsl:10/ }).first().click();
+    await expect(l.page.locator('.inner-tab.active .tab-name')).toHaveText('doc.xsl');
+    await expect.poll(() => markers(l)).toContainEqual({ line: 10, severity: 8 });
+    await l.close();
+  });
+
   test('shows FOP warnings while still showing the PDF', async () => {
     const { l, ws } = await setUp();
     fs.writeFileSync(path.join(ws, 'xsl', 'doc.xsl'), WARNING);
