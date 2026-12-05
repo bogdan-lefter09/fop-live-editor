@@ -165,13 +165,13 @@ describe('SettingsDialog', () => {
 
   it('renders nothing when closed', () => {
     api();
-    const { container } = render(<SettingsDialog isOpen={false} onClose={vi.fn()} />);
+    const { container } = render(<SettingsDialog isOpen={false} onClose={vi.fn()} beforeRestart={async () => true} />);
     expect(container).toBeEmptyDOMElement();
   });
 
   it('loads current settings when opened', async () => {
     api({ getSkipDeleteConfirm: async () => true, getFopSettings: async () => ({ useBundled: false, customFopPath: 'C:\\fop' }) });
-    render(<SettingsDialog isOpen onClose={vi.fn()} />);
+    render(<SettingsDialog isOpen onClose={vi.fn()} beforeRestart={async () => true} />);
     expect(await screen.findByDisplayValue('C:\\fop')).toBeInTheDocument();
     expect(screen.getByLabelText(/Don't ask for confirmation/)).toBeChecked();
   });
@@ -179,7 +179,7 @@ describe('SettingsDialog', () => {
   it('saving only a preference does not prompt for restart', async () => {
     const m = api();
     const onClose = vi.fn();
-    render(<SettingsDialog isOpen onClose={onClose} />);
+    render(<SettingsDialog isOpen onClose={onClose} beforeRestart={async () => true} />);
     await screen.findByText('Settings');
     await userEvent.click(screen.getByLabelText(/Don't ask for confirmation/));
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -191,7 +191,7 @@ describe('SettingsDialog', () => {
   it('requires a directory when switching to a custom JRE', async () => {
     const m = api();
     const onClose = vi.fn();
-    render(<SettingsDialog isOpen onClose={onClose} />);
+    render(<SettingsDialog isOpen onClose={onClose} beforeRestart={async () => true} />);
     await screen.findByText('Settings');
     await userEvent.click(screen.getByLabelText('Use custom JRE installation'));
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -205,7 +205,7 @@ describe('SettingsDialog', () => {
       selectFopDirectory: async () => ({ path: 'C:\\bad', validation: { valid: false, error: 'Missing lib directory' } }),
       validateFopDirectory: async () => ({ valid: false, error: 'Missing lib directory' }),
     });
-    render(<SettingsDialog isOpen onClose={vi.fn()} />);
+    render(<SettingsDialog isOpen onClose={vi.fn()} beforeRestart={async () => true} />);
     await screen.findByText('Settings');
     await userEvent.click(screen.getByLabelText('Use custom FOP installation'));
     await userEvent.click(screen.getAllByText('Browse...')[0]);
@@ -221,7 +221,7 @@ describe('SettingsDialog', () => {
     });
     (window.confirm as any).mockReturnValue(true);
     const onClose = vi.fn();
-    render(<SettingsDialog isOpen onClose={onClose} />);
+    render(<SettingsDialog isOpen onClose={onClose} beforeRestart={async () => true} />);
     await screen.findByText('Settings');
     await userEvent.click(screen.getByLabelText('Use custom FOP installation'));
     await userEvent.click(screen.getAllByText('Browse...')[0]);
@@ -235,7 +235,7 @@ describe('SettingsDialog', () => {
   it('tells the user to restart manually when they decline', async () => {
     api({ selectJreDirectory: async () => ({ path: 'C:\\jre', validation: { valid: true } }) });
     const onClose = vi.fn();
-    render(<SettingsDialog isOpen onClose={onClose} />);
+    render(<SettingsDialog isOpen onClose={onClose} beforeRestart={async () => true} />);
     await screen.findByText('Settings');
     await userEvent.click(screen.getByLabelText('Use custom JRE installation'));
     await userEvent.click(screen.getAllByText('Browse...')[0]);
@@ -248,7 +248,7 @@ describe('SettingsDialog', () => {
   it('Cancel closes without saving', async () => {
     const m = api();
     const onClose = vi.fn();
-    render(<SettingsDialog isOpen onClose={onClose} />);
+    render(<SettingsDialog isOpen onClose={onClose} beforeRestart={async () => true} />);
     await screen.findByText('Settings');
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(onClose).toHaveBeenCalled();
@@ -264,7 +264,7 @@ describe('FopSettingsDialog', () => {
 
   it('refuses to switch to custom without a selected directory', async () => {
     mockElectronAPI({ getFopSettings: async () => ({ useBundled: true, customFopPath: null }) });
-    render(<FopSettingsDialog isOpen onClose={vi.fn()} />);
+    render(<FopSettingsDialog isOpen onClose={vi.fn()} beforeRestart={async () => true} />);
     await userEvent.click(await screen.findByLabelText('Use custom FOP installation'));
     expect(screen.getByText('Please select a FOP directory first')).toBeInTheDocument();
     expect(screen.getByLabelText('Use bundled FOP')).toBeChecked();
@@ -276,7 +276,7 @@ describe('FopSettingsDialog', () => {
       saveFopSettings: async () => ({ success: true }),
     });
     const onClose = vi.fn();
-    render(<FopSettingsDialog isOpen onClose={onClose} />);
+    render(<FopSettingsDialog isOpen onClose={onClose} beforeRestart={async () => true} />);
     await screen.findByLabelText('Use bundled FOP');
     await userEvent.click(screen.getByRole('button', { name: 'OK' }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
@@ -289,7 +289,7 @@ describe('FopSettingsDialog', () => {
       saveFopSettings: async () => ({ success: false, error: 'nope' }),
     });
     const onClose = vi.fn();
-    render(<FopSettingsDialog isOpen onClose={onClose} />);
+    render(<FopSettingsDialog isOpen onClose={onClose} beforeRestart={async () => true} />);
     await screen.findByLabelText('Use bundled FOP');
     await userEvent.click(screen.getByRole('button', { name: 'OK' }));
     expect(await screen.findByText('nope')).toBeInTheDocument();

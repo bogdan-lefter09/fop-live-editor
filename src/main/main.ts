@@ -1013,6 +1013,8 @@ ipcMain.handle('select-jre-directory', async () => {
 ipcMain.handle('restart-app', async () => {
   try {
     console.log('Restarting application...');
+    // The renderer already asked about unsaved changes before calling this
+    allowWindowClose = true;
     
     // Stop FOP server and cleanup
     stopFopServer();

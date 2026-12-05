@@ -1191,12 +1191,14 @@ function AppContent() {
         <FopSettingsDialog
           isOpen={showFopSettings}
           onClose={() => setShowFopSettings(false)}
+          beforeRestart={() => ensureNoUnsavedChanges('restarting')}
         />
 
         {/* Settings Dialog (FOP/JRE paths + preferences) */}
         <SettingsDialog
           isOpen={showSettings}
           onClose={() => setShowSettings(false)}
+          beforeRestart={() => ensureNoUnsavedChanges('restarting')}
         />
 
         {/* Questions about unsaved changes (see askChoice) */}

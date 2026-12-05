@@ -4,6 +4,8 @@ import './FopSettingsDialog.css';
 interface FopSettingsDialogProps {
   isOpen: boolean;
   onClose: () => void;
+  // Asks about unsaved changes before the app restarts; resolves to false if the user cancels
+  beforeRestart: () => Promise<boolean>;
 }
 
 interface FopSettings {
@@ -11,7 +13,7 @@ interface FopSettings {
   customFopPath: string | null;
 }
 
-const FopSettingsDialog: React.FC<FopSettingsDialogProps> = ({ isOpen, onClose }) => {
+const FopSettingsDialog: React.FC<FopSettingsDialogProps> = ({ isOpen, onClose, beforeRestart }) => {
   const [settings, setSettings] = useState<FopSettings>({
     useBundled: true,
     customFopPath: null
@@ -107,7 +109,9 @@ const FopSettingsDialog: React.FC<FopSettingsDialogProps> = ({ isOpen, onClose }
         'FOP settings have been saved. The application needs to restart to apply the new FOP version. Restart now?'
       );
 
-      if (shouldRestart) {
+      if (shouldRestart && !(await beforeRestart())) {
+        alert('Settings saved. Please restart the application manually to apply the new FOP version.');
+      } else if (shouldRestart) {
         const restartResult = await window.electronAPI.restartApp();
         if (!restartResult.success) {
           alert(`Warning: Settings saved but failed to restart application: ${restartResult.error}`);

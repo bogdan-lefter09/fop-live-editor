@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import fs from 'fs';
 import path from 'path';
-import { createWorkspaceViaUi, explorerItem, launchApp, Launched, removeTempDirs, tmpDir } from '../helpers/electronApp';
+import { createWorkspaceViaUi, explorerItem, hasFop, launchApp, Launched, removeTempDirs, tmpDir } from '../helpers/electronApp';
 
 // Unsaved edits are never dropped without asking: closing a tab, switching or closing a workspace,
 // closing the window, a change on disk, and deleting the file.
@@ -148,5 +148,29 @@ test('deleting an edited file warns even when delete confirmations are turned of
   await l.page.locator('.context-menu-item', { hasText: /^Delete$/ }).click();
   await expect(explorerItem(l.page, 'other.xml')).toHaveCount(0);
   expect(fs.existsSync(path.join(ws, 'xml', 'other.xml'))).toBe(false);
+  await l.close();
+});
+
+test('Cancel on unsaved edits when restarting after a FOP change keeps the app running and working', async () => {
+  test.skip(!hasFop, 'Set FOP_DIR, GSON_JAR and FOP_JAVA_HOME/JAVA_HOME to run');
+  const l = await launchApp({ withFop: true });
+  const ws = await openWorkspace(l);
+  await editA(l);
+
+  // Switch from the custom FOP to the bundled one and accept "Restart now?" (native confirms are accepted)
+  await l.page.getByTitle('Settings').click();
+  await l.page.getByLabel('Use bundled FOP').check();
+  await l.page.locator('.ok-button').click();
+  await dialog(l, 'Unsaved changes').getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog(l, 'Unsaved changes')).toHaveCount(0);
+
+  // Still the same app with the edits, and the FOP server still generates PDFs
+  expect(await l.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
+  await expect(tab(l, 'a.xml').locator('.dirty-indicator')).toBeVisible();
+  expect(readA(ws)).toBe(ORIGINAL);
+  await l.page.locator('select:visible').nth(0).selectOption({ label: 'invoice.xml' });
+  await l.page.locator('select:visible').nth(1).selectOption({ label: 'invoice.xsl' });
+  await l.page.getByRole('button', { name: /generate/i }).first().click();
+  await expect(l.page.locator('iframe[title^="PDF Preview"]')).toBeVisible({ timeout: 60_000 });
   await l.close();
 });

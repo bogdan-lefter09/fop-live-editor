@@ -4,6 +4,8 @@ import './SettingsDialog.css';
 interface SettingsDialogProps {
   isOpen: boolean;
   onClose: () => void;
+  // Asks about unsaved changes before the app restarts; resolves to false if the user cancels
+  beforeRestart: () => Promise<boolean>;
 }
 
 interface PathSettings {
@@ -11,7 +13,7 @@ interface PathSettings {
   customPath: string | null;
 }
 
-const SettingsDialog: React.FC<SettingsDialogProps> = ({ isOpen, onClose }) => {
+const SettingsDialog: React.FC<SettingsDialogProps> = ({ isOpen, onClose, beforeRestart }) => {
   const [fopSettings, setFopSettings] = useState<PathSettings>({ useBundled: true, customPath: null });
   const [fopSelectedPath, setFopSelectedPath] = useState('');
   const [fopError, setFopError] = useState('');
@@ -135,7 +137,9 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({ isOpen, onClose }) => {
         const shouldRestart = window.confirm(
           'FOP/JRE settings have been saved. The application needs to restart to apply the change. Restart now?'
         );
-        if (shouldRestart) {
+        if (shouldRestart && !(await beforeRestart())) {
+          alert('Settings saved. Please restart the application manually to apply the change.');
+        } else if (shouldRestart) {
           const restartResult = await window.electronAPI.restartApp();
           if (!restartResult.success) {
             alert(`Warning: Settings saved but failed to restart application: ${restartResult.error}`);
