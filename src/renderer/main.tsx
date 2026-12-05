@@ -1,3 +1,5 @@
+// First, so the editor uses the bundled Monaco instead of loading it from a CDN
+import './monacoSetup'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App'
