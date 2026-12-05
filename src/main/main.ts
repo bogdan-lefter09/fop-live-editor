@@ -1032,6 +1032,8 @@ ipcMain.handle('restart-app', async () => {
     
     return { success: true };
   } catch (error) {
+    // The app keeps running, so closing the window must ask about unsaved changes again
+    allowWindowClose = false;
     console.error('Error restarting application:', error);
     return { success: false, error: 'Failed to restart application' };
   }
