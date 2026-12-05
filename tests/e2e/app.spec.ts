@@ -158,7 +158,9 @@ test.describe('PDF generation (needs real FOP)', () => {
     await expect(explorerItem(l.page, 'broken.xml')).toBeVisible({ timeout: 10_000 });
     await selectFiles(l, 'broken.xml', 'invoice.xsl');
     await l.page.getByRole('button', { name: /generate/i }).first().click();
-    await expect(l.page.getByText('PDF Generation Failed')).toBeVisible({ timeout: 60_000 });
+    await expect(l.page.locator('.pdf-placeholder', { hasText: 'PDF Generation Failed' })).toBeVisible({ timeout: 60_000 });
+    // The Output panel opens and points at the XML file's line
+    await expect(l.page.getByRole('list', { name: 'Problems' })).toContainText('xml/broken.xml:1');
     await l.close();
   });
 });

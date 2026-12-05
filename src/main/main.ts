@@ -489,7 +489,10 @@ function handleFopServerResponse(response: any) {
   pendingRequests.delete(requestId);
 
   if (response.status === 'error') {
-    pending.reject(new Error(response.message));
+    const error = new Error(response.message);
+    // Errors and warnings with their locations (see Diagnostic in FopServer.java)
+    (error as any).diagnostics = response.diagnostics ?? [];
+    pending.reject(error);
   } else {
     pending.resolve(response);
   }
@@ -775,8 +778,13 @@ ipcMain.handle('generate-pdf', async (_event, workspacePath: string, xmlPath: st
     });
 
     if (response.status === 'success') {
+      const diagnostics = response.diagnostics ?? [];
       if (mainWindow) {
         mainWindow.webContents.send('generation-log', `\n✓ ${response.message}\n`);
+        const warnings = diagnostics.filter((d: any) => d.severity === 'warning').length;
+        if (warnings > 0) {
+          mainWindow.webContents.send('generation-log', `⚠ ${warnings} warning${warnings === 1 ? '' : 's'}\n`);
+        }
       }
 
       pdfOutput.removeOlderOutputs(outputPdf);
@@ -784,7 +792,8 @@ ipcMain.handle('generate-pdf', async (_event, workspacePath: string, xmlPath: st
       // Return file path instead of buffer - let renderer stream it
       return {
         success: true,
-        outputPath: outputPdf
+        outputPath: outputPdf,
+        diagnostics
       };
     } else {
       throw new Error(response.message || 'Unknown error');
@@ -793,7 +802,12 @@ ipcMain.handle('generate-pdf', async (_event, workspacePath: string, xmlPath: st
     if (mainWindow) {
       mainWindow.webContents.send('generation-log', `\n✗ Error: ${error.message}\n`);
     }
-    throw error;
+    // Returned rather than thrown: a thrown error reaches the renderer as its message only
+    return {
+      success: false,
+      error: error.message as string,
+      diagnostics: error.diagnostics ?? []
+    };
   }
 });
 

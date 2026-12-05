@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Editor from '@monaco-editor/react';
-import { OpenFile } from '../types';
+import { Diagnostic, OpenFile } from '../types';
+import { markersForFile } from '../diagnostics';
 
 interface EditorPaneProps {
   openFiles: OpenFile[];
@@ -9,12 +10,16 @@ interface EditorPaneProps {
   onEditorMount: (editor: any) => void;
   onCloseFile: (index: number) => void;
   onSelectFile: (index: number) => void;
+  // Errors and warnings of the last PDF generation, shown as markers in the files they point to
+  diagnostics: Diagnostic[];
 }
 
 // Each open file has its own Monaco model, identified by modelId. The one editor instance switches
 // between models when the active tab changes, so each file keeps its undo history, cursor, selection
 // and scroll position. @monaco-editor/react does the switching and view-state saving for the `path` prop.
 const MODEL_AUTHORITY = 'open-file';
+// Owner of the markers set from PDF generation diagnostics
+const MARKER_OWNER = 'fop-generation';
 
 /** Path that @monaco-editor/react turns into the file's model URI */
 export const editorModelPath = (file: OpenFile) => `inmemory://${MODEL_AUTHORITY}/${file.modelId}.xml`;
@@ -35,9 +40,28 @@ export const EditorPane = ({
   onEditorMount,
   onCloseFile,
   onSelectFile,
+  diagnostics,
 }: EditorPaneProps) => {
   const activeFile = activeFileIndex >= 0 ? openFiles[activeFileIndex] : null;
   const monacoRef = useRef<any>(null);
+  // Counts editor mounts, so the markers effect runs after each one. The editor unmounts when the last
+  // tab closes and mounts again for the next file, whose model only exists once the editor has mounted.
+  const [editorMounts, setEditorMounts] = useState(0);
+
+  // Mark the lines that the last generation's errors and warnings point to. A file's model only exists
+  // once its tab has been shown, so this also runs when the active tab changes (the editor creates the
+  // model in its own effect, which runs before this one). It depends on which files are open, not on
+  // their text: setting the markers again while typing would move them back to their original lines.
+  const openFilesKey = openFiles.map(f => `${f.modelId}|${f.path}`).join('\n');
+  useEffect(() => {
+    const monaco = monacoRef.current;
+    if (!monaco) return;
+    for (const file of openFiles) {
+      const model = monaco.editor.getModel(monaco.Uri.parse(editorModelPath(file)));
+      if (!model || model.isDisposed()) continue;
+      monaco.editor.setModelMarkers(model, MARKER_OWNER, markersForFile(diagnostics, file.path, model, monaco.MarkerSeverity));
+    }
+  }, [diagnostics, openFilesKey, activeFileIndex, editorMounts]);
 
   // Dispose of the models of files that are no longer open (closed tabs, other workspace), so a file
   // opened again starts from its current content. Runs after the editor has switched to the new
@@ -101,6 +125,7 @@ export const EditorPane = ({
             onChange={onEditorChange}
             onMount={(editor, monaco) => {
               monacoRef.current = monaco;
+              setEditorMounts(n => n + 1);
               onEditorMount(editor);
             }}
             options={{

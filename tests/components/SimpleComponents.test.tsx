@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Toolbar } from '../../src/renderer/components/Toolbar';
 import { WorkspaceTabBar } from '../../src/renderer/components/WorkspaceTabBar';
@@ -7,6 +7,7 @@ import { NoWorkspaceView } from '../../src/renderer/components/NoWorkspaceView';
 import { UpdateBanner } from '../../src/renderer/components/UpdateBanner';
 import { LogPanel } from '../../src/renderer/components/LogPanel';
 import { PdfViewer } from '../../src/renderer/components/PdfViewer';
+import type { Diagnostic } from '../../src/renderer/types';
 
 describe('Toolbar', () => {
   const files = {
@@ -173,21 +174,66 @@ describe('LogPanel', () => {
     await userEvent.click(screen.getByText('Show Output / Errors'));
     expect(onShowLogs).toHaveBeenCalled();
   });
+
+  describe('problems list', () => {
+    const ws = 'C:\\Work\\ws';
+    const diagnostics: Diagnostic[] = [
+      { severity: 'error', source: 'xslt', message: 'Error parsing XPath expression', file: 'c:/work/WS/xsl/common/layout.xsl', line: 12, column: 5 },
+      { severity: 'warning', source: 'fo', message: 'Content overflows the viewport' },
+      { severity: 'error', source: 'xslt', message: 'In another folder', file: 'C:\\Elsewhere\\shared.xsl', line: 3 },
+    ];
+    const renderPanel = (over = {}) => {
+      const onOpenDiagnostic = vi.fn();
+      render(<LogPanel logs="log text" showLogs onClearLogs={vi.fn()} onHideLogs={vi.fn()} onShowLogs={vi.fn()}
+        diagnostics={diagnostics} workspacePath={ws} onOpenDiagnostic={onOpenDiagnostic} {...over} />);
+      return onOpenDiagnostic;
+    };
+
+    it('lists errors and warnings with their location relative to the workspace', () => {
+      renderPanel();
+      const items = within(screen.getByRole('list', { name: 'Problems' })).getAllByRole('listitem');
+      expect(items.map(i => i.textContent)).toEqual([
+        '✗Error parsing XPath expressionxsl/common/layout.xsl:12:5',
+        '⚠Content overflows the viewport',
+        '✗In another folderC:\\Elsewhere\\shared.xsl:3',
+      ]);
+      expect(screen.getByText('(2 errors, 1 warning)')).toBeInTheDocument();
+      expect(screen.getByText('log text')).toBeInTheDocument();
+    });
+
+    it('opens problems in workspace files, and only those', async () => {
+      const onOpen = renderPanel();
+      const buttons = within(screen.getByRole('list', { name: 'Problems' })).getAllByRole('button');
+      expect(buttons).toHaveLength(1);
+      await userEvent.click(buttons[0]);
+      expect(onOpen).toHaveBeenCalledWith(diagnostics[0]);
+    });
+
+    it('shows the counts on the toggle button while hidden', () => {
+      render(<LogPanel logs="" showLogs={false} onClearLogs={vi.fn()} onHideLogs={vi.fn()} onShowLogs={vi.fn()} diagnostics={diagnostics} workspacePath={ws} />);
+      expect(screen.getByRole('button', { name: 'Show Output / Errors (2 errors, 1 warning)' })).toBeInTheDocument();
+    });
+
+    it('has no list without problems', () => {
+      renderPanel({ diagnostics: [] });
+      expect(screen.queryByRole('list', { name: 'Problems' })).not.toBeInTheDocument();
+    });
+  });
 });
 
 describe('PdfViewer', () => {
   it('renders the PDF in an iframe', () => {
-    render(<PdfViewer pdfUrl="file:///x.pdf?t=1" workspaceName="WS" logs="" />);
+    render(<PdfViewer pdfUrl="file:///x.pdf?t=1" workspaceName="WS" failed={false} />);
     expect(screen.getByTitle('PDF Preview - WS')).toHaveAttribute('src', 'file:///x.pdf?t=1');
   });
 
   it('shows the empty state', () => {
-    render(<PdfViewer pdfUrl={undefined} workspaceName="WS" logs="" />);
+    render(<PdfViewer pdfUrl={undefined} workspaceName="WS" failed={false} />);
     expect(screen.getByText('No PDF generated yet')).toBeInTheDocument();
   });
 
-  it('shows the failure state when logs contain ✗', () => {
-    render(<PdfViewer pdfUrl={undefined} workspaceName="WS" logs="✗ boom" />);
+  it('shows the failure state when the last generation failed', () => {
+    render(<PdfViewer pdfUrl={undefined} workspaceName="WS" failed />);
     expect(screen.getByText(/PDF Generation Failed/)).toBeInTheDocument();
   });
 });

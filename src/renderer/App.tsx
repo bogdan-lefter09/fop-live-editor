@@ -15,11 +15,15 @@ import FopSettingsDialog from './components/FopSettingsDialog';
 import SettingsDialog from './components/SettingsDialog';
 import { ChoiceDialog, ChoiceButton } from './components/ChoiceDialog';
 import { useToast } from './context/ToastContext';
-import { Workspace, OpenFile, PreviewPdf, newModelId } from './types';
+import { Workspace, OpenFile, PreviewPdf, Diagnostic, newModelId } from './types';
+import { workspaceRelativePath } from './diagnostics';
 import './App.css';
 
 /** Absolute Windows path (C:\..., C:/..., \\server\...) rather than a workspace-relative one */
 const isAbsolutePath = (p: string) => /^([a-z]:)?[\\/]/i.test(p);
+
+// Shared empty list, so components that depend on the diagnostics don't re-run for a new [] each render
+const NO_DIAGNOSTICS: Diagnostic[] = [];
 
 function AppContent() {
   const { showToast } = useToast();
@@ -75,6 +79,10 @@ function AppContent() {
   // generation that finishes late can't replace a newer preview.
   const latestGenerationRef = useRef<Map<string, number>>(new Map());
   const generationCounterRef = useRef(0);
+  // Outcome of the latest PDF generation per workspace id: whether it failed, and its errors and
+  // warnings (shown in the Output panel and as markers in the editor)
+  const [generationResults, setGenerationResults] = useState<Map<string, { failed: boolean; diagnostics: Diagnostic[] }>>(new Map());
+  const activeDiagnostics = (activeWorkspaceId && generationResults.get(activeWorkspaceId)?.diagnostics) || NO_DIAGNOSTICS;
 
   // State for updates
   const [updateAvailable, setUpdateAvailable] = useState<boolean>(false);
@@ -960,6 +968,9 @@ function AppContent() {
       const result = await window.electronAPI.generatePdf(currentWorkspace.path, xmlPath, xslPath, xslFolder);
       if (!isLatest()) return;
 
+      const diagnostics = result.diagnostics ?? [];
+      setGenerationResults(prev => new Map(prev).set(currentWorkspace.id, { failed: !result.success, diagnostics }));
+
       if (result.success) {
         const timestamp = new Date().getTime();
         const pdf: PreviewPdf = {
@@ -975,10 +986,16 @@ function AppContent() {
           next.delete(currentWorkspace.id);
           return next;
         });
+        // Show what went wrong. Only if it's this workspace's: the panel belongs to the active one.
+        if (diagnostics.length > 0 && activeWorkspaceRef.current?.id === currentWorkspace.id) {
+          setShowLogs(true);
+        }
       }
     } catch (error: any) {
+      // generatePdf reports failures in its result; this is the IPC call itself failing
       console.error('Error generating PDF:', error);
       if (!isLatest()) return;
+      setGenerationResults(prev => new Map(prev).set(currentWorkspace.id, { failed: true, diagnostics: [] }));
       setLogs(prev => prev + `\n\n✗ Error: ${error.message}\n`);
       // Clear PDF viewer on error
       setWorkspacePdfs(prev => {
@@ -1034,6 +1051,14 @@ function AppContent() {
       cleanupOpen?.();
     };
   }, []);
+
+  // A problem in the Output panel was clicked: open its file at its line
+  const handleOpenDiagnostic = (diagnostic: Diagnostic) => {
+    const workspace = activeWorkspaceRef.current;
+    const relativePath = workspace ? workspaceRelativePath(diagnostic.file, workspace.path) : null;
+    if (!relativePath || diagnostic.line === undefined) return;
+    handleFileClick(relativePath, diagnostic.line, diagnostic.column);
+  };
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -1247,6 +1272,7 @@ function AppContent() {
                           }}
                           onCloseFile={handleCloseFile}
                           onSelectFile={setActiveFileIndex}
+                          diagnostics={activeDiagnostics}
                         />
                       )}
                     </div>
@@ -1263,7 +1289,7 @@ function AppContent() {
                   key={`pdf-panel-${workspace.id}`}
                   pdfUrl={workspacePdfs.get(workspace.id)?.url}
                   workspaceName={workspace.name}
-                  logs={logs}
+                  failed={generationResults.get(workspace.id)?.failed ?? false}
                 />
               )
             ))}
@@ -1276,6 +1302,9 @@ function AppContent() {
           onClearLogs={() => setLogs('')}
           onHideLogs={() => setShowLogs(false)}
           onShowLogs={() => setShowLogs(true)}
+          diagnostics={activeDiagnostics}
+          workspacePath={activeWorkspace?.path ?? ''}
+          onOpenDiagnostic={handleOpenDiagnostic}
         />
         
         {/* FOP Settings Dialog */}
