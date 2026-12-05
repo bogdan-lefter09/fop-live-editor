@@ -1,0 +1,47 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+FOP Live Editor is a Windows x64 Electron app for editing XML/XSL-FO files and previewing the PDF that Apache FOP generates from them.
+
+## Commands
+
+- `npm run dev`: compiles the main process once, then runs Vite (port 5173, strict) and Electron. Only the renderer hot-reloads; restart after changing `src/main/`.
+- `npm run build`: type-checks and builds the renderer to `dist/` and the main process to `dist-electron/`. There is no linter.
+- `npm test`: runs the Vitest suites (`unit`, `components`, `integration`; run one with `npm run test:unit` etc.). The `integration` suite starts `FopServer` and needs the bundled JRE and FOP. `npm run test:e2e` builds the app and runs Playwright.
+- `npx tsc` / `npx tsc -p tsconfig.electron.json --noEmit`: type-check only the renderer / only the main process.
+- `npm run package`: builds the NSIS installer and portable ZIP into `release/`. `npm run package:dev` does the same with `.env` loaded (`GH_TOKEN`).
+
+### Bundled Java resources
+
+`assets/bundled/` holds the JRE and FOP 2.11 and is gitignored, except for `fop/server/FopServer.java`. See the README for JRE and FOP setup. The README doesn't mention that `fop/server/` also needs `gson-2.10.1.jar` and the compiled `FopServer*.class` files; without them PDF generation fails on a fresh clone.
+
+The app runs the `.class` files, so recompile after editing `FopServer.java`. Target Java 8, because the bundled JRE is Java 8. Locally, the untracked `build.bat` does this; run it from inside `assets/bundled/fop/server/`, and check its hardcoded JDK path.
+
+## Architecture
+
+### PDF generation
+
+`src/main/main.ts` starts `FopServer.java` as one long-lived Java process and exchanges newline-delimited JSON with it: commands on stdin, replies on stdout prefixed with `RESPONSE:` and matched by `requestId`. Stdout lines without that prefix are ignored.
+
+The PDF always goes to a single `output.pdf` in Electron's `userData` folder, shared by all workspaces. The renderer shows it in an iframe through a `file://` URL with a timestamp to defeat caching, which is why `webSecurity` is off.
+
+Users can point the app at their own FOP install. It still runs with the bundled JRE and `FopServer`, so `FopServer.java` has to work with older FOP versions (hence the reflection fallbacks). The choice takes effect after an app restart.
+
+### IPC
+
+The renderer has no Node access. Adding or changing an IPC call means editing three files: the handler in `src/main/main.ts`, the bridge in `src/main/preload.ts`, and the `window.electronAPI` types in `src/renderer/vite-env.d.ts`. Nothing checks that they agree.
+
+### Renderer state
+
+`WorkspaceContext.tsx` holds the state and `App.tsx` holds nearly all the logic, passing it to components as props.
+
+- Open files, selected XML/XSL and auto-generate exist only for the active workspace. Switching workspaces reloads them from that workspace's `.fop-editor-workspace.json`, so unsaved edits are lost.
+- Most IPC listeners are registered once on mount, so they must read state through the `*Ref` refs, not the state variables.
+- The file watcher runs only while auto-generate is on. It both regenerates the PDF and reloads files changed outside the app. `handleSaveFile` records its own saves in `recentlySavedPaths` so the watcher doesn't remount Monaco and wipe the undo history.
+
+### Paths
+
+A workspace is a folder with `xml/` and `xsl/` subfolders. Workspace-relative paths use forward slashes (`xsl/common/layout.xsl`), while open files use absolute Windows paths with backslashes. Normalize separators and case before comparing them.
+
+`xsl:import` and `xsl:include` resolve relative to the importing file. The custom `URIResolver` in `FopServer.java`, which looks in the workspace's `xsl/` folder first, is set on the transformer and so only affects runtime `document()` calls.
