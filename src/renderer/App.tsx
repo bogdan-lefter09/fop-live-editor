@@ -68,6 +68,10 @@ function AppContent() {
 
   // Track files saved by the app to avoid file watcher remounting the editor
   const recentlySavedPaths = useRef<Set<string>>(new Set());
+  // Latest PDF generation started per workspace id. A result from an older one is ignored, so a slow
+  // generation that finishes late can't replace a newer preview.
+  const latestGenerationRef = useRef<Map<string, number>>(new Map());
+  const generationCounterRef = useRef(0);
 
   // State for updates
   const [updateAvailable, setUpdateAvailable] = useState<boolean>(false);
@@ -914,6 +918,10 @@ function AppContent() {
       return;
     }
 
+    const generationId = ++generationCounterRef.current;
+    latestGenerationRef.current.set(currentWorkspace.id, generationId);
+    const isLatest = () => latestGenerationRef.current.get(currentWorkspace.id) === generationId;
+
     try {
       setLogs('');
 
@@ -921,7 +929,8 @@ function AppContent() {
       const xslPath = `${currentWorkspace.path}\\${currentXslFile}`;
       const xslFolder = `${currentWorkspace.path}\\xsl`;
 
-      const result = await window.electronAPI.generatePdf(xmlPath, xslPath, xslFolder);
+      const result = await window.electronAPI.generatePdf(currentWorkspace.path, xmlPath, xslPath, xslFolder);
+      if (!isLatest()) return;
 
       if (result.success) {
         const timestamp = new Date().getTime();
@@ -937,6 +946,7 @@ function AppContent() {
       }
     } catch (error: any) {
       console.error('Error generating PDF:', error);
+      if (!isLatest()) return;
       setLogs(prev => prev + `\n\n✗ Error: ${error.message}\n`);
       // Clear PDF viewer on error
       setWorkspacePdfUrls(prev => {
