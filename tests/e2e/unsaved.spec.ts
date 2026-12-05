@@ -60,6 +60,26 @@ test('closing an edited tab asks to save: Cancel, Don\'t Save and Save', async (
   await l.close();
 });
 
+test("Enter on a focused Don't Save discards the edits; Enter with nothing focused saves", async () => {
+  const l = await launchApp();
+  const ws = await openWorkspace(l);
+
+  await editA(l);
+  await tab(l, 'a.xml').locator('.tab-close').click();
+  await dialog(l, 'Unsaved changes').getByRole('button', { name: "Don't Save" }).focus();
+  await l.page.keyboard.press('Enter');
+  await expect(tab(l, 'a.xml')).toHaveCount(0);
+  expect(readA(ws)).toBe(ORIGINAL);
+
+  await editA(l, ' SAVED');
+  await tab(l, 'a.xml').locator('.tab-close').click();
+  await expect(dialog(l, 'Unsaved changes')).toBeVisible();
+  await l.page.keyboard.press('Enter');
+  await expect(tab(l, 'a.xml')).toHaveCount(0);
+  expect(readA(ws)).toContain('first file SAVED');
+  await l.close();
+});
+
 test('switching workspace with unsaved edits asks first', async () => {
   const l = await launchApp();
   const ws = await openWorkspace(l, 'first');
