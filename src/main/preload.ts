@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   deleteFile: (workspacePath: string, filePath: string) => ipcRenderer.invoke('delete-file', workspacePath, filePath),
   searchWorkspace: (workspacePath: string, searchQuery: string, options: { caseSensitive: boolean; useRegex: boolean }) => ipcRenderer.invoke('search-workspace', workspacePath, searchQuery, options),
   generatePdf: (workspacePath: string, xmlPath: string, xslPath: string, xslFolder: string) => ipcRenderer.invoke('generate-pdf', workspacePath, xmlPath, xslPath, xslFolder),
+  savePdfAs: (workspacePath: string, pdfPath: string, xmlFile: string) => ipcRenderer.invoke('save-pdf-as', workspacePath, pdfPath, xmlFile),
+  openPdfExternally: (pdfPath: string, xmlFile: string) => ipcRenderer.invoke('open-pdf-externally', pdfPath, xmlFile),
   onGenerationLog: (callback: (log: string) => void) => {
     const listener = (_event: any, log: string) => callback(log);
     ipcRenderer.on('generation-log', listener);
@@ -111,6 +113,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const handler = () => callback();
     ipcRenderer.on('menu-choose-fop-version', handler);
     return () => ipcRenderer.removeListener('menu-choose-fop-version', handler);
+  },
+  onMenuSavePdf: (callback: () => void) => {
+    const handler = () => callback();
+    ipcRenderer.on('menu-save-pdf', handler);
+    return () => ipcRenderer.removeListener('menu-save-pdf', handler);
+  },
+  onMenuOpenPdf: (callback: () => void) => {
+    const handler = () => callback();
+    ipcRenderer.on('menu-open-pdf', handler);
+    return () => ipcRenderer.removeListener('menu-open-pdf', handler);
   },
 
   // Window close: main asks the renderer first (unsaved changes), the renderer answers with respondToAppClose.

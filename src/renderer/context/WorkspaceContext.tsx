@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useRef, ReactNode } from 'react';
-import { Workspace, OpenFile, WorkspaceFiles } from '../types';
+import { Workspace, OpenFile, WorkspaceFiles, PreviewPdf } from '../types';
 
 interface WorkspaceContextType {
   // Workspace state
@@ -37,8 +37,8 @@ interface WorkspaceContextType {
   setAutoGenerate: React.Dispatch<React.SetStateAction<boolean>>;
 
   // PDF state
-  workspacePdfUrls: Map<string, string>;
-  setWorkspacePdfUrls: React.Dispatch<React.SetStateAction<Map<string, string>>>;
+  workspacePdfs: Map<string, PreviewPdf>;
+  setWorkspacePdfs: React.Dispatch<React.SetStateAction<Map<string, PreviewPdf>>>;
 
   // Logs state
   logs: string;
@@ -98,7 +98,7 @@ export const WorkspaceProvider = ({ children }: WorkspaceProviderProps) => {
   const [autoGenerate, setAutoGenerate] = useState<boolean>(false);
 
   // PDF state
-  const [workspacePdfUrls, setWorkspacePdfUrls] = useState<Map<string, string>>(new Map());
+  const [workspacePdfs, setWorkspacePdfs] = useState<Map<string, PreviewPdf>>(new Map());
 
   // Logs state
   const [logs, setLogs] = useState<string>('');
@@ -147,8 +147,8 @@ export const WorkspaceProvider = ({ children }: WorkspaceProviderProps) => {
     setSelectedXslFile,
     autoGenerate,
     setAutoGenerate,
-    workspacePdfUrls,
-    setWorkspacePdfUrls,
+    workspacePdfs,
+    setWorkspacePdfs,
     logs,
     setLogs,
     showLogs,

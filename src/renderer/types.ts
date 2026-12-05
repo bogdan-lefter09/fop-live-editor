@@ -21,6 +21,16 @@ export function newModelId(): string {
   return String(++lastModelId);
 }
 
+/** The PDF a workspace's preview shows */
+export interface PreviewPdf {
+  // file:// URL for the viewer, with a timestamp to defeat caching
+  url: string;
+  // The generated file (in the app's preview folder)
+  path: string;
+  // Workspace-relative XML file it was generated from, e.g. xml/invoice.xml (names the saved PDF)
+  xmlFile: string;
+}
+
 export interface FileTreeItem {
   name: string;
   path: string;

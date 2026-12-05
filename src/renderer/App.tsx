@@ -15,7 +15,7 @@ import FopSettingsDialog from './components/FopSettingsDialog';
 import SettingsDialog from './components/SettingsDialog';
 import { ChoiceDialog, ChoiceButton } from './components/ChoiceDialog';
 import { useToast } from './context/ToastContext';
-import { Workspace, OpenFile, newModelId } from './types';
+import { Workspace, OpenFile, PreviewPdf, newModelId } from './types';
 import './App.css';
 
 function AppContent() {
@@ -48,8 +48,8 @@ function AppContent() {
     setSelectedXslFile,
     autoGenerate,
     setAutoGenerate,
-    workspacePdfUrls,
-    setWorkspacePdfUrls,
+    workspacePdfs,
+    setWorkspacePdfs,
     logs,
     setLogs,
     showLogs,
@@ -934,11 +934,15 @@ function AppContent() {
 
       if (result.success) {
         const timestamp = new Date().getTime();
-        const newUrl = `file:///${result.outputPath.replace(/\\/g, '/')}?t=${timestamp}`;
-        setWorkspacePdfUrls(prev => new Map(prev).set(currentWorkspace.id, newUrl));
+        const pdf: PreviewPdf = {
+          url: `file:///${result.outputPath.replace(/\\/g, '/')}?t=${timestamp}`,
+          path: result.outputPath,
+          xmlFile: currentXmlFile,
+        };
+        setWorkspacePdfs(prev => new Map(prev).set(currentWorkspace.id, pdf));
       } else {
         // Clear PDF viewer on generation failure
-        setWorkspacePdfUrls(prev => {
+        setWorkspacePdfs(prev => {
           const next = new Map(prev);
           next.delete(currentWorkspace.id);
           return next;
@@ -949,13 +953,59 @@ function AppContent() {
       if (!isLatest()) return;
       setLogs(prev => prev + `\n\n✗ Error: ${error.message}\n`);
       // Clear PDF viewer on error
-      setWorkspacePdfUrls(prev => {
+      setWorkspacePdfs(prev => {
         const next = new Map(prev);
         next.delete(currentWorkspace.id);
         return next;
       });
     }
   };
+
+  // ---- Getting the PDF out: Save PDF As and Open in default PDF viewer ----
+  // Also called from menu listeners registered once on mount, so state is read through refs.
+  const workspacePdfsRef = useRef(workspacePdfs);
+  useEffect(() => { workspacePdfsRef.current = workspacePdfs; }, [workspacePdfs]);
+
+  // The active workspace and the PDF its preview shows, or null (after telling the user) if there is none
+  const currentPreviewPdf = (): { workspace: Workspace; pdf: PreviewPdf } | null => {
+    const workspace = activeWorkspaceRef.current;
+    const pdf = workspace ? workspacePdfsRef.current.get(workspace.id) : undefined;
+    if (!workspace || !pdf) {
+      showToast('There is no PDF yet. Generate one first.', 'info');
+      return null;
+    }
+    return { workspace, pdf };
+  };
+
+  const handleSavePdfAs = async () => {
+    const current = currentPreviewPdf();
+    if (!current) return;
+    try {
+      const result = await window.electronAPI.savePdfAs(current.workspace.path, current.pdf.path, current.pdf.xmlFile);
+      if (result) showToast(`Saved PDF to ${result.filePath}`, 'success');
+    } catch (error: any) {
+      showToast(`Failed to save PDF: ${error?.message ?? error}`, 'error');
+    }
+  };
+
+  const handleOpenPdfExternally = async () => {
+    const current = currentPreviewPdf();
+    if (!current) return;
+    try {
+      await window.electronAPI.openPdfExternally(current.pdf.path, current.pdf.xmlFile);
+    } catch (error: any) {
+      showToast(`Failed to open PDF: ${error?.message ?? error}`, 'error');
+    }
+  };
+
+  useEffect(() => {
+    const cleanupSave = window.electronAPI.onMenuSavePdf?.(() => handleSavePdfAs());
+    const cleanupOpen = window.electronAPI.onMenuOpenPdf?.(() => handleOpenPdfExternally());
+    return () => {
+      cleanupSave?.();
+      cleanupOpen?.();
+    };
+  }, []);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -1106,6 +1156,9 @@ function AppContent() {
                       onSelectXslFile={setSelectedXslFile}
                       onToggleAutoGenerate={setAutoGenerate}
                       onGeneratePDF={handleGeneratePDF}
+                      hasPdf={workspacePdfs.has(workspace.id)}
+                      onSavePdf={handleSavePdfAs}
+                      onOpenPdf={handleOpenPdfExternally}
                     />
 
                     <div className="workspace-layout" style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
@@ -1180,7 +1233,7 @@ function AppContent() {
               workspace.id === activeWorkspaceId && (
                 <PdfViewer
                   key={`pdf-panel-${workspace.id}`}
-                  pdfUrl={workspacePdfUrls.get(workspace.id)}
+                  pdfUrl={workspacePdfs.get(workspace.id)?.url}
                   workspaceName={workspace.name}
                   logs={logs}
                 />
