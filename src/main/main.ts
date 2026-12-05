@@ -6,6 +6,7 @@ import { autoUpdater } from 'electron-updater';
 import chokidar from 'chokidar';
 import Store from 'electron-store';
 import * as ops from './workspaceOps';
+import * as pdfOutput from './pdfOutput';
 
 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
 
@@ -159,6 +160,9 @@ function createApplicationMenu() {
 }
 
 app.whenReady().then(() => {
+  // Preview PDFs from an earlier run are no longer shown anywhere
+  pdfOutput.clearAllOutputs(app.getPath('userData'));
+
   createWindow();
 
   // Start FOP server on app startup; a missing FOP/JRE must not break the rest of the app
@@ -451,12 +455,6 @@ function getFopPaths() {
   };
 }
 
-// Helper: Get output PDF path
-function getOutputPdfPath() {
-  const userDataPath = app.getPath('userData');
-  return path.join(userDataPath, 'output.pdf');
-}
-
 // IPC handlers
 ipcMain.handle('ping', () => 'pong');
 
@@ -654,7 +652,7 @@ ipcMain.handle('search-workspace', async (_event, workspacePath: string, searchQ
 });
 
 // Generate PDF with FOP Server
-ipcMain.handle('generate-pdf', async (_event, xmlPath: string, xslPath: string, xslFolder: string) => {
+ipcMain.handle('generate-pdf', async (_event, workspacePath: string, xmlPath: string, xslPath: string, xslFolder: string) => {
   try {
     if (!fopServerReady) {
       console.log('FOP server not ready yet, waiting...');
@@ -664,7 +662,8 @@ ipcMain.handle('generate-pdf', async (_event, xmlPath: string, xslPath: string, 
       await waitForFopServer();
     }
 
-    const outputPdf = getOutputPdfPath();
+    // A new file per generation, in a folder per workspace (see pdfOutput.ts)
+    const outputPdf = pdfOutput.newOutputPath(pdfOutput.workspaceOutputDir(app.getPath('userData'), workspacePath));
 
     // Validate input files exist
     if (!fs.existsSync(xmlPath)) {
@@ -696,6 +695,8 @@ ipcMain.handle('generate-pdf', async (_event, xmlPath: string, xslPath: string, 
       if (mainWindow) {
         mainWindow.webContents.send('generation-log', `\n✓ ${response.message}\n`);
       }
+
+      pdfOutput.removeOlderOutputs(outputPdf);
 
       // Return file path instead of buffer - let renderer stream it
       return {

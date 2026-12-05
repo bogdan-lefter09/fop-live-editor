@@ -87,8 +87,8 @@ test.describe('PDF generation (needs real FOP)', () => {
   test.skip(!hasFop, 'Set FOP_DIR, GSON_JAR and FOP_JAVA_HOME/JAVA_HOME to run');
 
   async function selectFiles(l: Launched, xml: string, xsl: string) {
-    await l.page.locator('select').nth(0).selectOption({ label: xml });
-    await l.page.locator('select').nth(1).selectOption({ label: xsl });
+    await l.page.locator('select:visible').nth(0).selectOption({ label: xml });
+    await l.page.locator('select:visible').nth(1).selectOption({ label: xsl });
   }
 
   test('generates a PDF for the selected XML + XSL', async () => {
@@ -100,6 +100,51 @@ test.describe('PDF generation (needs real FOP)', () => {
     expect(src).toMatch(/^file:\/\/\/.*\.pdf/);
     const pdfFile = decodeURI(src!.replace('file:///', '').split('?')[0]);
     expect(fs.readFileSync(pdfFile).subarray(0, 4).toString()).toBe('%PDF');
+    await l.close();
+  });
+
+  const pdfFileOf = async (l: Launched, workspaceName: string) => {
+    const src = await l.page.locator(`iframe[title="PDF Preview - ${workspaceName}"]`).getAttribute('src');
+    return decodeURI(src!.replace('file:///', '').split('?')[0]);
+  };
+
+  test('keeps each workspace\'s own PDF when switching between workspaces', async () => {
+    const parent = tmpDir('fop-e2e-parent-');
+    const l = await launchApp({ withFop: true });
+    const generate = () => l.page.getByRole('button', { name: /generate/i }).first().click();
+
+    await createWorkspaceViaUi(l, parent, 'alpha');
+    await selectFiles(l, 'invoice.xml', 'invoice.xsl');
+    await generate();
+    await expect(l.page.locator('iframe[title="PDF Preview - alpha"]')).toBeVisible({ timeout: 60_000 });
+    const alphaPdf = await pdfFileOf(l, 'alpha');
+    const alphaBytes = fs.readFileSync(alphaPdf);
+
+    // Second workspace, different document (the stubbed folder dialog still returns `parent`)
+    await l.page.getByTitle('New Workspace').click();
+    await l.page.getByPlaceholder('Enter workspace name...').fill('beta');
+    await l.page.getByRole('button', { name: 'Browse...' }).click();
+    await l.page.getByRole('button', { name: 'Create Workspace' }).click();
+    await expect(l.page.locator('.workspace-name:visible')).toHaveText('beta');
+    await selectFiles(l, 'sample.xml', 'sample.xsl');
+    await generate();
+    await expect(l.page.locator('iframe[title="PDF Preview - beta"]')).toBeVisible({ timeout: 60_000 });
+    const betaPdf = await pdfFileOf(l, 'beta');
+
+    // Back to the first workspace: its preview must still be its own PDF, untouched
+    await l.page.locator('.workspace-tab-name', { hasText: 'alpha' }).click();
+    await expect(l.page.locator('iframe[title="PDF Preview - alpha"]')).toBeVisible();
+    expect(await pdfFileOf(l, 'alpha')).toBe(alphaPdf);
+    expect(betaPdf).not.toBe(alphaPdf);
+    expect(fs.readFileSync(alphaPdf).equals(alphaBytes)).toBe(true);
+
+    // Regenerating writes a new file and removes that workspace's previous one, but not the other workspace's
+    await generate();
+    await expect.poll(() => pdfFileOf(l, 'alpha'), { timeout: 60_000 }).not.toBe(alphaPdf);
+    const alphaPdf2 = await pdfFileOf(l, 'alpha');
+    expect(fs.readFileSync(alphaPdf2).subarray(0, 4).toString()).toBe('%PDF');
+    expect(fs.existsSync(alphaPdf)).toBe(false);
+    expect(fs.existsSync(betaPdf)).toBe(true);
     await l.close();
   });
 
