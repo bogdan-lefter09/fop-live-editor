@@ -135,6 +135,10 @@ declare global {
     onMenuNewWorkspace: (callback: () => void) => (() => void);
     onMenuOpenFolder: (callback: () => void) => (() => void);
     onMenuChooseFopVersion: (callback: () => void) => (() => void);
+
+    // Window close (see preload.ts)
+    onAppCloseRequested: (callback: () => void) => (() => void);
+    respondToAppClose: (canClose: boolean) => void;
   };
   electron: {
     ipcRenderer: {

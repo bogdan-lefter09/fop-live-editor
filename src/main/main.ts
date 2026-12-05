@@ -48,6 +48,35 @@ interface PendingRequest {
   requestId: number;
 }
 
+// Window close handshake with the renderer (see the 'close' handler in createWindow)
+const CLOSE_ACK_TIMEOUT_MS = 5000;
+let allowWindowClose = false;
+let closeRequestPending = false;
+let closeAckTimer: NodeJS.Timeout | null = null;
+
+function forceCloseWindow() {
+  allowWindowClose = true;
+  closeRequestPending = false;
+  mainWindow?.close();
+}
+
+// The renderer received the close request; it answers once the user has decided
+ipcMain.on('app-close-ack', () => {
+  if (closeAckTimer) {
+    clearTimeout(closeAckTimer);
+    closeAckTimer = null;
+  }
+});
+
+ipcMain.on('app-close-response', (_event, canClose: boolean) => {
+  if (closeAckTimer) {
+    clearTimeout(closeAckTimer);
+    closeAckTimer = null;
+  }
+  closeRequestPending = false;
+  if (canClose) forceCloseWindow();
+});
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1400,
@@ -74,6 +103,25 @@ function createWindow() {
   // Log any errors
   mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription) => {
     console.error('Failed to load:', errorCode, errorDescription);
+  });
+
+  // Ask the renderer before closing, so it can offer to save unsaved files (also covers Ctrl+Q:
+  // app.quit() closes the window first, and preventing that cancels the quit)
+  mainWindow.on('close', (event) => {
+    if (allowWindowClose || !mainWindow) return;
+    const contents = mainWindow.webContents;
+    if (contents.isDestroyed() || contents.isCrashed()) return;
+
+    event.preventDefault();
+    if (closeRequestPending) return; // Already asked; waiting for the answer
+    closeRequestPending = true;
+    contents.send('app-close-requested');
+    // If nothing acknowledges the request (renderer hung or not loaded), close anyway instead of
+    // leaving a window that can't be closed
+    closeAckTimer = setTimeout(() => {
+      closeAckTimer = null;
+      forceCloseWindow();
+    }, CLOSE_ACK_TIMEOUT_MS);
   });
 
   mainWindow.on('closed', () => {
@@ -965,6 +1013,8 @@ ipcMain.handle('select-jre-directory', async () => {
 ipcMain.handle('restart-app', async () => {
   try {
     console.log('Restarting application...');
+    // The renderer already asked about unsaved changes before calling this
+    allowWindowClose = true;
     
     // Stop FOP server and cleanup
     stopFopServer();
@@ -982,6 +1032,8 @@ ipcMain.handle('restart-app', async () => {
     
     return { success: true };
   } catch (error) {
+    // The app keeps running, so closing the window must ask about unsaved changes again
+    allowWindowClose = false;
     console.error('Error restarting application:', error);
     return { success: false, error: 'Failed to restart application' };
   }
@@ -1090,6 +1142,8 @@ ipcMain.handle('download-update', async () => {
 
 ipcMain.handle('quit-and-install', () => {
   if (!isDev) {
+    // The renderer already asked about unsaved changes before calling this
+    allowWindowClose = true;
     autoUpdater.quitAndInstall(false, true);
   }
 });
