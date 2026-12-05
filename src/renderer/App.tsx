@@ -8,13 +8,13 @@ import { Toolbar } from './components/Toolbar';
 import { IconBar } from './components/IconBar';
 import { FileExplorer } from './components/FileExplorer';
 import { SearchPanel, SearchResult } from './components/SearchPanel';
-import { EditorPane } from './components/EditorPane';
+import { EditorPane, isEditorShowing } from './components/EditorPane';
 import { PdfViewer } from './components/PdfViewer';
 import { LogPanel } from './components/LogPanel';
 import FopSettingsDialog from './components/FopSettingsDialog';
 import SettingsDialog from './components/SettingsDialog';
 import { useToast } from './context/ToastContext';
-import { Workspace, OpenFile } from './types';
+import { Workspace, OpenFile, newModelId } from './types';
 import './App.css';
 
 function AppContent() {
@@ -40,8 +40,6 @@ function AppContent() {
     setOpenFiles,
     activeFileIndex,
     setActiveFileIndex,
-    editorReloadKey,
-    setEditorReloadKey,
     editorRef,
     selectedXmlFile,
     setSelectedXmlFile,
@@ -196,11 +194,8 @@ function AppContent() {
               };
               return updated;
             });
-
-            // Force editor to remount with new content if this is the active file
-            if (fileIndex === activeFileIndexRef.current) {
-              setEditorReloadKey(prev => prev + 1);
-            }
+            // No remount needed: the editor applies the new content to the file's model as an
+            // undoable edit, so the undo history is kept
           } catch (error) {
             console.error('Failed to reload file:', error);
           }
@@ -482,7 +477,8 @@ function AppContent() {
               name: fileName,
               content: content,
               isDirty: false,
-              originalContent: content
+              originalContent: content,
+              modelId: newModelId()
             });
           } catch (error) {
             console.error(`Failed to restore file ${relativeFilePath}:`, error);
@@ -551,6 +547,21 @@ function AppContent() {
       .catch(err => console.error('Failed to save open workspaces:', err));
   }, [workspaces]);
 
+  // A search result in another file is highlighted once the editor shows that file. The editor is
+  // created once and switches models when the active file changes, so check after each change.
+  const applyPendingHighlight = () => {
+    const editor = editorRef.current;
+    const active = openFiles[activeFileIndex];
+    if (!pendingHighlight || !editor || !active) return;
+    if (!isEditorShowing(editor, active)) return;
+    revealLineInEditor(pendingHighlight.line, pendingHighlight.column, pendingHighlight.matchLength);
+    setPendingHighlight(null);
+  };
+
+  useEffect(() => {
+    applyPendingHighlight();
+  }, [pendingHighlight, activeFileIndex, openFiles]);
+
   // Scroll to and select the given line (and optional column range) in the currently mounted editor
   const revealLineInEditor = (line: number, column?: number, matchLength?: number) => {
     const editor = editorRef.current;
@@ -606,7 +617,8 @@ function AppContent() {
         name: displayName,
         content: content,
         isDirty: false,
-        originalContent: content
+        originalContent: content,
+        modelId: newModelId()
       };
 
       setOpenFiles([...openFiles, newFile]);
@@ -999,21 +1011,21 @@ function AppContent() {
                         </div>
                       )}
 
-                      <EditorPane
-                        openFiles={openFiles}
-                        activeFileIndex={activeFileIndex}
-                        editorReloadKey={editorReloadKey}
-                        onEditorChange={handleEditorChange}
-                        onEditorMount={(editor) => {
-                          editorRef.current = editor;
-                          if (pendingHighlight) {
-                            revealLineInEditor(pendingHighlight.line, pendingHighlight.column, pendingHighlight.matchLength);
-                            setPendingHighlight(null);
-                          }
-                        }}
-                        onCloseFile={handleCloseFile}
-                        onSelectFile={setActiveFileIndex}
-                      />
+                      {/* Open files belong to the active workspace only, so only it gets an editor.
+                          Hidden editors on the same models would overwrite its saved view state. */}
+                      {isActive && (
+                        <EditorPane
+                          openFiles={openFiles}
+                          activeFileIndex={activeFileIndex}
+                          onEditorChange={handleEditorChange}
+                          onEditorMount={(editor) => {
+                            editorRef.current = editor;
+                            applyPendingHighlight();
+                          }}
+                          onCloseFile={handleCloseFile}
+                          onSelectFile={setActiveFileIndex}
+                        />
+                      )}
                     </div>
                   </div>
                 );

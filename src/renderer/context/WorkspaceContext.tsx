@@ -26,8 +26,6 @@ interface WorkspaceContextType {
   setOpenFiles: React.Dispatch<React.SetStateAction<OpenFile[]>>;
   activeFileIndex: number;
   setActiveFileIndex: React.Dispatch<React.SetStateAction<number>>;
-  editorReloadKey: number;
-  setEditorReloadKey: React.Dispatch<React.SetStateAction<number>>;
   editorRef: React.MutableRefObject<any>;
 
   // Toolbar state
@@ -92,7 +90,6 @@ export const WorkspaceProvider = ({ children }: WorkspaceProviderProps) => {
   const [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceFiles>({ xml: [], xsl: [] });
   const [openFiles, setOpenFiles] = useState<OpenFile[]>([]);
   const [activeFileIndex, setActiveFileIndex] = useState<number>(-1);
-  const [editorReloadKey, setEditorReloadKey] = useState<number>(0);
   const editorRef = useRef<any>(null);
 
   // Toolbar state
@@ -143,8 +140,6 @@ export const WorkspaceProvider = ({ children }: WorkspaceProviderProps) => {
     setOpenFiles,
     activeFileIndex,
     setActiveFileIndex,
-    editorReloadKey,
-    setEditorReloadKey,
     editorRef,
     selectedXmlFile,
     setSelectedXmlFile,

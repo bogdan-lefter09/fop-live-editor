@@ -10,6 +10,15 @@ export interface OpenFile {
   content: string;
   isDirty: boolean;
   originalContent: string;
+  // Identifies the file's Monaco model (its text, undo history and view state). Unlike path, it stays
+  // the same when the file is renamed or moved, so the history survives that too.
+  modelId: string;
+}
+
+let lastModelId = 0;
+/** New id for OpenFile.modelId */
+export function newModelId(): string {
+  return String(++lastModelId);
 }
 
 export interface FileTreeItem {
