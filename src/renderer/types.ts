@@ -31,6 +31,18 @@ export interface PreviewPdf {
   xmlFile: string;
 }
 
+/** An error or warning from a PDF generation (see Diagnostic in FopServer.java) */
+export interface Diagnostic {
+  severity: 'error' | 'warning';
+  // Where it comes from: the input XML, the stylesheet, or FOP processing the generated FO
+  source: 'xml' | 'xslt' | 'fo';
+  message: string;
+  // Absolute path; absent when the location isn't a file (FOP works on FO generated in memory)
+  file?: string;
+  line?: number;
+  column?: number;
+}
+
 export interface FileTreeItem {
   name: string;
   path: string;

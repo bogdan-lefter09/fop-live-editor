@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 
-import type { FileTreeItem } from './types';
+import type { Diagnostic, FileTreeItem } from './types';
 
 declare global {
   interface Window {
@@ -11,10 +11,11 @@ declare global {
       getFiles: (folderPath: string, extension: string) => Promise<string[]>;
       readFile: (filePath: string) => Promise<string>;
       saveFile: (filePath: string, content: string) => Promise<{ success: boolean }>;
-      generatePdf: (workspacePath: string, xmlPath: string, xslPath: string, xslFolder: string) => Promise<{
-        success: boolean;
-        outputPath: string;
-      }>;
+      // Resolves (never rejects) with the outcome; diagnostics holds errors and warnings with their locations
+      generatePdf: (workspacePath: string, xmlPath: string, xslPath: string, xslFolder: string) => Promise<
+        | { success: true; outputPath: string; diagnostics: Diagnostic[] }
+        | { success: false; error: string; diagnostics: Diagnostic[] }
+      >;
       // pdfPath is a generated preview; xmlFile (the XML it came from) names the PDF.
       // savePdfAs resolves to null if the user cancelled the save dialog.
       savePdfAs: (workspacePath: string, pdfPath: string, xmlFile: string) => Promise<{ filePath: string } | null>;

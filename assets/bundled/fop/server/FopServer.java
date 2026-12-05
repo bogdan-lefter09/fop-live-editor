@@ -5,7 +5,9 @@ import javax.xml.transform.sax.SAXResult;
 import javax.xml.transform.stream.StreamSource;
 import java.io.*;
 import java.nio.file.*;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import com.google.gson.*;
 
@@ -290,7 +292,9 @@ public class FopServer {
     private static void generatePdf(Command cmd) {
         long startTime = System.currentTimeMillis();
         ByteArrayOutputStream pdfOutputStream = new ByteArrayOutputStream();
-        
+        // Errors and warnings with their file and line, sent back with the response
+        final Diagnostics diagnostics = new Diagnostics();
+
         try {
             // Validate inputs
             if (cmd.xmlPath == null || cmd.xslPath == null || cmd.outputPath == null) {
@@ -345,15 +349,22 @@ public class FopServer {
             if (legacyFopApi) {
                 setLegacyBaseUrl(foUserAgent, baseDir);
             }
-            
+            listenForFopEvents(foUserAgent, diagnostics);
+
             // Create FOP instance
             Fop fop = fopFactory.newFop(MimeConstants.MIME_PDF, foUserAgent, pdfOutputStream);
-            
+
             // Setup XSLT transformer with proper URIResolver
             Source xsltSource = new StreamSource(xslFile);
             xsltSource.setSystemId(xslFile.toURI().toString());
-            
+
+            // Stylesheet errors (while compiling) and XML/XSLT errors and warnings (while transforming)
+            ErrorListener errorListener = new DiagnosticErrorListener(diagnostics, xmlFile);
+            diagnostics.stage = "xslt";
+            transformerFactory.setErrorListener(errorListener);
             Transformer transformer = transformerFactory.newTransformer(xsltSource);
+            transformer.setErrorListener(errorListener);
+            diagnostics.stage = "transform";
             
             // Set URI resolver for the transformer to resolve relative imports
             if (workingDirectory != null) {
@@ -404,9 +415,23 @@ public class FopServer {
                 cmd.outputPath
             );
             response.requestId = cmd.requestId;
+            response.diagnostics = diagnostics.finish();
             sendResponse(response);
-            
+
         } catch (Exception e) {
+            // A malformed input XML reaches us without its location: the JDK's XSLT processor wraps the
+            // parse error in an exception that drops it. Parsing the XML again on its own recovers it.
+            if (cmd.xmlPath != null) {
+                org.xml.sax.SAXParseException xmlError = parseError(new File(cmd.xmlPath));
+                if (xmlError != null) {
+                    diagnostics.replaceWithParseError(xmlError);
+                }
+            }
+            // The error listeners usually saw this error already, with its location. If not (FOP errors,
+            // I/O problems), describe it from the exception.
+            if (!diagnostics.hasErrors()) {
+                diagnostics.addException(e);
+            }
             String errorMessage = e.getMessage();
             String errorClass = e.getClass().getName();
             
@@ -426,8 +451,14 @@ public class FopServer {
                 }
             }
             
-            sendError(detailedError.toString(), getStackTrace(e), cmd.requestId);
+            Response response = new Response("error", detailedError.toString(), null);
+            response.stackTrace = getStackTrace(e);
+            response.requestId = cmd.requestId;
+            response.diagnostics = diagnostics.finish();
+            sendResponse(response);
         } finally {
+            // The factory is shared; don't keep this request's listener on it
+            transformerFactory.setErrorListener(new DiagnosticErrorListener(null, null));
             try {
                 pdfOutputStream.close();
             } catch (IOException ignored) {}
@@ -495,12 +526,292 @@ public class FopServer {
         }
     }
     
+    /** The well-formedness error in an XML file, or null if it parses (or can't be read at all) */
+    private static org.xml.sax.SAXParseException parseError(File xmlFile) {
+        try {
+            javax.xml.parsers.SAXParserFactory spf = javax.xml.parsers.SAXParserFactory.newInstance();
+            spf.setNamespaceAware(true);
+            spf.newSAXParser().parse(xmlFile, new org.xml.sax.helpers.DefaultHandler() {
+                public void fatalError(org.xml.sax.SAXParseException e) throws org.xml.sax.SAXException {
+                    throw e;
+                }
+            });
+            return null;
+        } catch (org.xml.sax.SAXParseException e) {
+            if (e.getSystemId() == null) {
+                return new org.xml.sax.SAXParseException(e.getMessage(), null, xmlFile.toURI().toString(),
+                                                          e.getLineNumber(), e.getColumnNumber());
+            }
+            return e;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * Reports FOP's warnings and errors (overflowing content, missing fonts, invalid FO, ...).
+     * Their locations point into the FO that the stylesheet generates in memory, not a file the user
+     * can open, so they are reported without one.
+     */
+    private static void listenForFopEvents(FOUserAgent userAgent, final Diagnostics diagnostics) {
+        try {
+            userAgent.getEventBroadcaster().addEventListener(new org.apache.fop.events.EventListener() {
+                public void processEvent(org.apache.fop.events.Event event) {
+                    org.apache.fop.events.model.EventSeverity severity = event.getSeverity();
+                    String level;
+                    if (severity == org.apache.fop.events.model.EventSeverity.FATAL
+                            || severity == org.apache.fop.events.model.EventSeverity.ERROR) {
+                        level = "error";
+                    } else if (severity == org.apache.fop.events.model.EventSeverity.WARN) {
+                        level = "warning";
+                    } else {
+                        return; // INFO: progress messages
+                    }
+                    String message;
+                    try {
+                        message = org.apache.fop.events.EventFormatter.format(event);
+                    } catch (Throwable t) {
+                        message = event.getEventID();
+                    }
+                    diagnostics.add(level, "fo", message, null, -1, -1);
+                }
+            });
+        } catch (Throwable t) {
+            // FOP without the event API: its messages still reach its log
+        }
+    }
+
+    /** An error or warning, with the file and position it comes from when known */
+    static class Diagnostic {
+        String severity; // "error" or "warning"
+        String source;   // "xml", "xslt" or "fo"
+        String message;
+        String file;     // Absolute path; null when the location isn't a file (e.g. FOP's in-memory FO)
+        Integer line;    // 1-based, null when unknown
+        Integer column;  // 1-based, null when unknown
+    }
+
+    /** The diagnostics of one request */
+    static class Diagnostics {
+        // A broken document can produce the same FOP warning hundreds of times
+        private static final int MAX_ITEMS = 100;
+        final List<Diagnostic> items = new ArrayList<Diagnostic>();
+        // "xslt" while compiling the stylesheet, "transform" while running it
+        String stage = "xslt";
+        // Set once the input XML failed to parse: the XSLT processor then reports the same error
+        // again, wrapped and without a location
+        boolean xmlParseFailed = false;
+
+        // "file:/C:/ws/xsl/a.xsl: line 5: message", how the JDK's XSLT compiler puts locations in messages
+        private static final java.util.regex.Pattern LOCATION_IN_MESSAGE =
+            java.util.regex.Pattern.compile("^(file:\\S.*?|[A-Za-z]:[\\\\/].*?): line (\\d+): (.*)$", java.util.regex.Pattern.DOTALL);
+        // "javax.xml.transform.TransformerException: " and the like, in front of messages
+        private static final java.util.regex.Pattern CLASS_PREFIX =
+            java.util.regex.Pattern.compile("^(?:[a-z][\\w$]*\\.)+[A-Z][\\w$]*(?:Exception|Error): ");
+
+        /** The items to send: without a generic compile failure when the actual errors are there too */
+        List<Diagnostic> finish() {
+            boolean located = false;
+            for (Diagnostic d : items) {
+                if ("error".equals(d.severity) && d.file != null) located = true;
+            }
+            if (located) {
+                for (java.util.Iterator<Diagnostic> it = items.iterator(); it.hasNext(); ) {
+                    Diagnostic d = it.next();
+                    if (d.file == null && "Could not compile stylesheet".equals(d.message)) it.remove();
+                }
+            }
+            return items;
+        }
+
+        /**
+         * Records the input XML's parse error, dropping the copies of it the XSLT processor reported
+         * without a location, and ignores any it reports later.
+         */
+        void replaceWithParseError(org.xml.sax.SAXParseException e) {
+            String message = cleanMessage(e.getMessage());
+            for (java.util.Iterator<Diagnostic> it = items.iterator(); it.hasNext(); ) {
+                Diagnostic d = it.next();
+                if (d.file == null && d.message.contains(message)) it.remove();
+            }
+            add("error", "xml", message, e.getSystemId(), e.getLineNumber(), e.getColumnNumber());
+            xmlParseFailed = true;
+        }
+
+        static String cleanMessage(String message) {
+            if (message == null) return "Unknown error";
+            String m = message.trim();
+            java.util.regex.Matcher prefix;
+            while ((prefix = CLASS_PREFIX.matcher(m)).find()) {
+                m = m.substring(prefix.end()).trim();
+            }
+            m = m.replace(" (No context info available)", "");
+            return m.isEmpty() ? "Unknown error" : m;
+        }
+
+        boolean hasErrors() {
+            for (Diagnostic d : items) {
+                if ("error".equals(d.severity)) return true;
+            }
+            return false;
+        }
+
+        void add(String severity, String source, String message, String systemId, int line, int column) {
+            message = cleanMessage(message);
+            if (systemId == null) {
+                java.util.regex.Matcher m = LOCATION_IN_MESSAGE.matcher(message);
+                if (m.matches()) {
+                    systemId = m.group(1);
+                    line = Integer.parseInt(m.group(2));
+                    column = -1;
+                    message = cleanMessage(m.group(3));
+                }
+            }
+            Diagnostic d = new Diagnostic();
+            d.severity = severity;
+            d.source = source;
+            d.message = message;
+            d.file = toFilePath(systemId);
+            // A position without a file can't be shown anywhere
+            d.line = d.file != null && line > 0 ? Integer.valueOf(line) : null;
+            d.column = d.file != null && column > 0 ? Integer.valueOf(column) : null;
+            for (Diagnostic e : items) {
+                if (same(e.severity, d.severity) && same(e.message, d.message) && same(e.file, d.file)
+                        && same(e.line, d.line) && same(e.column, d.column)) {
+                    return;
+                }
+            }
+            if (items.size() < MAX_ITEMS) items.add(d);
+        }
+
+        /** From an XSLT error: the locator if it has one, else the XML parse error inside it */
+        void addTransformerException(String severity, TransformerException e, File xmlFile) {
+            if (xmlParseFailed) return; // Already reported, with its location
+            String systemId = null;
+            int line = -1, column = -1;
+            SourceLocator locator = e.getLocator();
+            if (locator != null) {
+                systemId = locator.getSystemId();
+                line = locator.getLineNumber();
+                column = locator.getColumnNumber();
+            }
+            org.xml.sax.SAXParseException parse = findCause(e, org.xml.sax.SAXParseException.class);
+            if ((systemId == null || line <= 0) && parse != null) {
+                systemId = parse.getSystemId();
+                line = parse.getLineNumber();
+                column = parse.getColumnNumber();
+            }
+            String message = e.getMessage();
+            if (parse != null && (message == null || message.equals(parse.toString()) || message.contains(parse.getClass().getName()))) {
+                message = parse.getMessage();
+            }
+            add(severity, sourceOf(systemId, xmlFile), message, systemId, line, column);
+        }
+
+        /** From an exception the listeners didn't see */
+        void addException(Exception e) {
+            TransformerException te = findCause(e, TransformerException.class);
+            if (te != null && (te.getLocator() != null || findCause(te, org.xml.sax.SAXParseException.class) != null)) {
+                addTransformerException("error", te, null);
+                return;
+            }
+            org.xml.sax.SAXParseException parse = findCause(e, org.xml.sax.SAXParseException.class);
+            if (parse != null) {
+                add("error", sourceOf(parse.getSystemId(), null), parse.getMessage(), parse.getSystemId(),
+                    parse.getLineNumber(), parse.getColumnNumber());
+                return;
+            }
+            // FOP errors (invalid FO and the like) come wrapped in a TransformerException; use the innermost message
+            Throwable root = e;
+            while (root.getCause() != null && root.getCause() != root) root = root.getCause();
+            String message = root.getMessage() != null ? root.getMessage() : e.getMessage();
+            boolean fromFop = root.getClass().getName().startsWith("org.apache.fop.");
+            add("error", fromFop ? "fo" : stage.equals("xslt") ? "xslt" : "fo", message, null, -1, -1);
+        }
+
+        private String sourceOf(String systemId, File xmlFile) {
+            String file = toFilePath(systemId);
+            if (xmlFile != null && file != null && file.equalsIgnoreCase(xmlFile.getAbsolutePath())) return "xml";
+            if (file != null && file.toLowerCase().endsWith(".xml")) return "xml";
+            return "xslt";
+        }
+
+        private static boolean same(Object a, Object b) {
+            return a == null ? b == null : a.equals(b);
+        }
+    }
+
+    /** Turns XSLT/XML errors and warnings into diagnostics. With null diagnostics it ignores everything but fatal errors. */
+    static class DiagnosticErrorListener implements ErrorListener {
+        private final Diagnostics diagnostics;
+        private final File xmlFile;
+
+        DiagnosticErrorListener(Diagnostics diagnostics, File xmlFile) {
+            this.diagnostics = diagnostics;
+            this.xmlFile = xmlFile;
+        }
+
+        public void warning(TransformerException e) {
+            if (diagnostics != null) diagnostics.addTransformerException("warning", e, xmlFile);
+        }
+
+        // Recoverable: the transformation goes on, as with the default listener
+        public void error(TransformerException e) {
+            if (diagnostics != null) diagnostics.addTransformerException("error", e, xmlFile);
+        }
+
+        public void fatalError(TransformerException e) throws TransformerException {
+            if (diagnostics != null) diagnostics.addTransformerException("error", e, xmlFile);
+            throw e;
+        }
+    }
+
+    /** The first cause of type in e's chain (e included), or null */
+    static <T extends Throwable> T findCause(Throwable e, Class<T> type) {
+        for (Throwable t = e; t != null; t = t.getCause() == t ? null : t.getCause()) {
+            if (type.isInstance(t)) return type.cast(t);
+            // Older exception types keep their cause elsewhere
+            if (t instanceof TransformerException && ((TransformerException) t).getException() != null
+                    && ((TransformerException) t).getException() != t.getCause()) {
+                T inner = findCause(((TransformerException) t).getException(), type);
+                if (inner != null) return inner;
+            }
+            if (t instanceof org.xml.sax.SAXException && ((org.xml.sax.SAXException) t).getException() != null
+                    && ((org.xml.sax.SAXException) t).getException() != t.getCause()) {
+                T inner = findCause(((org.xml.sax.SAXException) t).getException(), type);
+                if (inner != null) return inner;
+            }
+        }
+        return null;
+    }
+
+    /** A file: system id as an absolute path; other system ids as they are; null for null */
+    static String toFilePath(String systemId) {
+        if (systemId == null || systemId.isEmpty()) return null;
+        if (!systemId.regionMatches(true, 0, "file:", 0, 5)) return systemId;
+        try {
+            return new File(new java.net.URI(systemId)).getAbsolutePath();
+        } catch (Exception e) {
+            // Unescaped characters (spaces, ...): strip the scheme by hand. "file:/C:/a", "file:///C:/a"
+            String path = systemId.substring(5);
+            while (path.startsWith("/") && path.length() > 2 && path.charAt(2) == ':') path = path.substring(1);
+            while (path.startsWith("//")) path = path.substring(1);
+            if (path.length() > 2 && path.charAt(0) == '/' && path.charAt(2) == ':') path = path.substring(1);
+            try {
+                path = java.net.URLDecoder.decode(path.replace("+", "%2B"), "UTF-8");
+            } catch (Exception ignored) {}
+            return new File(path).getAbsolutePath();
+        }
+    }
+
     // Response structure
     static class Response {
         String status;
         String message;
         String outputPath;
         String stackTrace;
+        // Errors and warnings of a generate request, with locations (see Diagnostic)
+        List<Diagnostic> diagnostics;
         int requestId;
         
         Response(String status, String message, String outputPath) {

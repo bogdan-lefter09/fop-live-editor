@@ -377,6 +377,123 @@ describe.skipIf(!usable)('FopServer (integration)', () => {
     });
   });
 
+  describe('diagnostics (errors and warnings with their location)', () => {
+    const dir = () => path.join(tmp, 'diag');
+    const file = (name: string, content: string) => {
+      fs.mkdirSync(dir(), { recursive: true });
+      fs.writeFileSync(path.join(dir(), name), content);
+      return path.join(dir(), name);
+    };
+    const run = (xml: string, xsl: string, out: string) =>
+      send({ action: 'generate', xmlPath: xml, xslPath: xsl, outputPath: path.join(tmp, out), workingDir: path.dirname(xsl) });
+    const sameFile = (a: string | undefined, b: string) => !!a && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+
+    // An FO stylesheet whose flow contains `body`
+    const foStylesheet = (body: string) => `<?xml version="1.0"?>
+<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:fo="http://www.w3.org/1999/XSL/Format">
+  <xsl:template match="/">
+    <fo:root>
+      <fo:layout-master-set>
+        <fo:simple-page-master master-name="A4" page-width="210mm" page-height="297mm" margin="20mm"><fo:region-body/></fo:simple-page-master>
+      </fo:layout-master-set>
+      <fo:page-sequence master-reference="A4">
+        <fo:flow flow-name="xsl-region-body">${body}</fo:flow>
+      </fo:page-sequence>
+    </fo:root>
+  </xsl:template>
+</xsl:stylesheet>`;
+    const okXml = () => file('ok.xml', '<?xml version="1.0"?>\n<doc><title>Hello</title></doc>\n');
+    const okXsl = () => file('ok.xsl', foStylesheet('<fo:block><xsl:value-of select="doc/title"/></fo:block>'));
+
+    // No exception class names or FOP's "(No context info available)" in what users read
+    const expectCleanMessages = (diagnostics: any[]) => {
+      for (const d of diagnostics) {
+        expect(d.message).not.toMatch(/^(javax|java|com|org)\.[\w.]+(Exception|Error)/);
+        expect(d.message).not.toContain('No context info available');
+      }
+    };
+
+    it('locates a malformed input XML at its line and column', async () => {
+      const xml = file('broken.xml', '<?xml version="1.0"?>\n<doc>\n  <title>Hi</title>\n  <unclosed>\n</doc>\n');
+      const res = await run(xml, okXsl(), 'd-xml.pdf');
+      expect(res.status).toBe('error');
+      expect(res.diagnostics).toHaveLength(1);
+      const [d] = res.diagnostics;
+      expect(d).toMatchObject({ severity: 'error', source: 'xml', line: 5 });
+      expect(sameFile(d.file, xml)).toBe(true);
+      expect(d.column).toBeGreaterThan(0);
+      expect(d.message).toContain('unclosed');
+      expectCleanMessages(res.diagnostics);
+    });
+
+    it('locates a stylesheet that is not well-formed', async () => {
+      const xsl = file('notwf.xsl', '<?xml version="1.0"?>\n<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">\n  <xsl:template match="/">\n    <out>\n  </xsl:template>\n</xsl:stylesheet>\n');
+      const res = await run(okXml(), xsl, 'd-notwf.pdf');
+      expect(res.status).toBe('error');
+      // Only the real error, not also a generic "Could not compile stylesheet"
+      expect(res.diagnostics).toHaveLength(1);
+      expect(res.diagnostics[0]).toMatchObject({ severity: 'error', source: 'xslt', line: 5 });
+      expect(sameFile(res.diagnostics[0].file, xsl)).toBe(true);
+    });
+
+    it('locates an invalid XPath expression in the stylesheet', async () => {
+      const xsl = file('badexpr.xsl', foStylesheet('\n<fo:block><xsl:value-of select="concat(" /></fo:block>'));
+      const res = await run(okXml(), xsl, 'd-xpath.pdf');
+      expect(res.status).toBe('error');
+      const located = res.diagnostics.filter((d: any) => sameFile(d.file, xsl));
+      expect(located.length).toBeGreaterThan(0);
+      // foStylesheet puts the flow on line 9; the expression is on the line after
+      expect(located.every((d: any) => d.line === 10 && d.severity === 'error')).toBe(true);
+      expectCleanMessages(res.diagnostics);
+    });
+
+    it('locates an error in an imported stylesheet in that file', async () => {
+      const imported = file('imported.xsl', '<?xml version="1.0"?>\n<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">\n  <xsl:template name="t">\n    <oops>\n  </xsl:template>\n</xsl:stylesheet>\n');
+      const importer = file('importer.xsl', '<?xml version="1.0"?>\n<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">\n  <xsl:import href="imported.xsl"/>\n  <xsl:template match="/"><xsl:call-template name="t"/></xsl:template>\n</xsl:stylesheet>\n');
+      const res = await run(okXml(), importer, 'd-import.pdf');
+      expect(res.status).toBe('error');
+      expect(res.diagnostics.some((d: any) => sameFile(d.file, imported) && d.line === 5)).toBe(true);
+    });
+
+    it('reports invalid FO as an FOP error without a file location', async () => {
+      const res = await run(okXml(), file('badfo.xsl', foStylesheet('<fo:block><fo:bogus/></fo:block>')), 'd-fo.pdf');
+      expect(res.status).toBe('error');
+      expect(res.diagnostics).toHaveLength(1);
+      expect(res.diagnostics[0]).toMatchObject({ severity: 'error', source: 'fo' });
+      expect(res.diagnostics[0].message).toContain('fo:bogus');
+      // The location would be in the FO generated in memory, which isn't a file
+      expect(res.diagnostics[0].file).toBeUndefined();
+      expectCleanMessages(res.diagnostics);
+    });
+
+    it('reports FOP warnings and xsl:message while still generating the PDF', async () => {
+      const xsl = file('warn.xsl', foStylesheet(
+        '<fo:block font-family="NoSuchFont"><xsl:message>note from the stylesheet</xsl:message>x</fo:block>' +
+        '<fo:block><fo:inline-container width="5mm"><fo:block>Averyveryverylongwordthatcannotfitinthereatalllllllllll</fo:block></fo:inline-container></fo:block>'));
+      const res = await run(okXml(), xsl, 'd-warn.pdf');
+      expect(res.status).toBe('success');
+      expect(fs.readFileSync(path.join(tmp, 'd-warn.pdf')).subarray(0, 4).toString()).toBe('%PDF');
+      expect(res.diagnostics.every((d: any) => d.severity === 'warning')).toBe(true);
+      const messages = res.diagnostics.map((d: any) => d.message).join('\n');
+      expect(messages).toContain('NoSuchFont');
+      expect(messages).toMatch(/overflows/i);
+      expect(messages).toContain('note from the stylesheet');
+      expectCleanMessages(res.diagnostics);
+    });
+
+    it('sends no diagnostics for a clean generation', async () => {
+      const res = await run(okXml(), okXsl(), 'd-ok.pdf');
+      expect(res.status).toBe('success');
+      expect(res.diagnostics).toEqual([]);
+    });
+
+    it('reports each repeated warning once', async () => {
+      const blocks = Array.from({ length: 5 }, () => '<fo:block font-family="NoSuchFont">x</fo:block>').join('');
+      const res = await run(okXml(), file('repeat.xsl', foStylesheet(blocks)), 'd-repeat.pdf');
+      expect(res.diagnostics.filter((d: any) => d.message.includes('NoSuchFont'))).toHaveLength(1);
+    });
+  });
+
   it('shuts down on request and can be started again', async () => {
     const exited = new Promise<number | null>(resolve => proc.once('exit', code => resolve(code)));
     expect((await send({ action: 'shutdown' })).status).toBe('shutdown');

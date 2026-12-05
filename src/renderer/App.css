@@ -1058,6 +1058,73 @@ body.resizing * {
 }
 
 /* Logs Toggle Button */
+/* Errors and warnings of the last generation, above the log */
+.diagnostics-list {
+  list-style: none;
+  margin: 0 0 8px 0;
+  padding: 0;
+  max-height: 45%;
+  overflow-y: auto;
+  border: 1px solid #3c3c3c;
+  background: #1e1e1e;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.diagnostic-open,
+.diagnostic-static {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 3px 8px;
+  text-align: left;
+  font-size: 12px;
+  color: #d4d4d4 !important;
+  background: transparent !important;
+  border: none;
+}
+
+.diagnostic-open {
+  cursor: pointer;
+}
+
+.diagnostic-open:hover,
+.diagnostic-open:focus-visible {
+  background: #2a2d2e !important;
+}
+
+.diagnostic-icon {
+  flex-shrink: 0;
+  width: 12px;
+}
+
+.diagnostic-error .diagnostic-icon {
+  color: #f14c4c;
+}
+
+.diagnostic-warning .diagnostic-icon {
+  color: #cca700;
+}
+
+.diagnostic-message {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.diagnostic-location {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding-left: 12px;
+  color: #8b8b8b;
+  font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+}
+
+.logs-summary {
+  color: #8b8b8b;
+  font-weight: 400;
+}
+
 .logs-toggle {
   grid-column: 1 / -1;
   padding: 8px 16px;

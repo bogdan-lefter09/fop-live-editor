@@ -1,10 +1,11 @@
 interface PdfViewerProps {
   pdfUrl: string | undefined;
   workspaceName: string;
-  logs: string;
+  // Whether the last generation for this workspace failed
+  failed: boolean;
 }
 
-export const PdfViewer = ({ pdfUrl, workspaceName, logs }: PdfViewerProps) => {
+export const PdfViewer = ({ pdfUrl, workspaceName, failed }: PdfViewerProps) => {
   return (
     <div className="right-panel">
       <div className="pdf-viewer">
@@ -17,7 +18,7 @@ export const PdfViewer = ({ pdfUrl, workspaceName, logs }: PdfViewerProps) => {
           />
         ) : (
           <div className="pdf-placeholder">
-            {logs && logs.includes('✗') ? (
+            {failed ? (
               <>
                 <p>❌ PDF Generation Failed</p>
                 <p>Check the Output/Errors panel for details</p>
