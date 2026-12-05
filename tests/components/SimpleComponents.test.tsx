@@ -14,8 +14,8 @@ describe('Toolbar', () => {
     xsl: [{ name: 's.xsl', path: 's.xsl', type: 'file' as const }],
   };
   const setup = (over = {}) => {
-    const handlers = { onSelectXmlFile: vi.fn(), onSelectXslFile: vi.fn(), onToggleAutoGenerate: vi.fn(), onGeneratePDF: vi.fn() };
-    render(<Toolbar workspaceFiles={files} selectedXmlFile="" selectedXslFile="" autoGenerate={false} {...handlers} {...over} />);
+    const handlers = { onSelectXmlFile: vi.fn(), onSelectXslFile: vi.fn(), onToggleAutoGenerate: vi.fn(), onGeneratePDF: vi.fn(), onSavePdf: vi.fn(), onOpenPdf: vi.fn() };
+    render(<Toolbar workspaceFiles={files} selectedXmlFile="" selectedXslFile="" autoGenerate={false} hasPdf={false} {...handlers} {...over} />);
     return handlers;
   };
 
@@ -44,6 +44,20 @@ describe('Toolbar', () => {
     expect(h.onSelectXmlFile).toHaveBeenCalledWith('xml/sub/a.xml');
     expect(h.onSelectXslFile).toHaveBeenCalledWith('xsl/s.xsl');
     expect(h.onToggleAutoGenerate).toHaveBeenCalledWith(true);
+  });
+
+  it('disables Save PDF As and Open in Viewer while there is no PDF', () => {
+    setup({ selectedXmlFile: 'xml/b.xml', selectedXslFile: 'xsl/s.xsl' });
+    expect(screen.getByRole('button', { name: 'Save PDF As...' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Open in Viewer' })).toBeDisabled();
+  });
+
+  it('saves and opens the PDF once there is one', async () => {
+    const h = setup({ hasPdf: true });
+    await userEvent.click(screen.getByRole('button', { name: 'Save PDF As...' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Open in Viewer' }));
+    expect(h.onSavePdf).toHaveBeenCalledTimes(1);
+    expect(h.onOpenPdf).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -9,6 +9,10 @@ interface ToolbarProps {
   onSelectXslFile: (file: string) => void;
   onToggleAutoGenerate: (enabled: boolean) => void;
   onGeneratePDF: () => void;
+  // Whether the preview shows a PDF that can be saved or opened
+  hasPdf: boolean;
+  onSavePdf: () => void;
+  onOpenPdf: () => void;
 }
 
 export const Toolbar = ({
@@ -20,6 +24,9 @@ export const Toolbar = ({
   onSelectXslFile,
   onToggleAutoGenerate,
   onGeneratePDF,
+  hasPdf,
+  onSavePdf,
+  onOpenPdf,
 }: ToolbarProps) => {
   // Flatten the file tree to get all files with their relative paths
   const flattenFileTree = (items: FileTreeItem[], rootFolder: string): string[] => {
@@ -90,6 +97,25 @@ export const Toolbar = ({
       >
         Generate PDF
       </button>
+
+      <div className="toolbar-group">
+        <button
+          className="btn btn-secondary"
+          onClick={onSavePdf}
+          disabled={!hasPdf}
+          title="Save the generated PDF (Ctrl+Shift+S)"
+        >
+          Save PDF As...
+        </button>
+        <button
+          className="btn btn-secondary"
+          onClick={onOpenPdf}
+          disabled={!hasPdf}
+          title="Open the generated PDF in the default PDF viewer"
+        >
+          Open in Viewer
+        </button>
+      </div>
     </div>
   );
 };

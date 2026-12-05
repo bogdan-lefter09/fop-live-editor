@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, Menu, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, Menu, shell, SaveDialogOptions } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import { spawn, ChildProcess } from 'child_process';
@@ -7,6 +7,7 @@ import chokidar from 'chokidar';
 import Store from 'electron-store';
 import * as ops from './workspaceOps';
 import * as pdfOutput from './pdfOutput';
+import * as pdfExport from './pdfExport';
 
 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
 
@@ -29,6 +30,8 @@ const store = new Store({
     recentWorkspaces: [],
     maxRecentWorkspaces: 10,
     skipDeleteConfirm: false,
+    // Last Save PDF As folder per workspace (see pdfExport.workspaceKey)
+    pdfExportFolders: {} as Record<string, string>,
     fopConfig: {
       useBundled: true,
       customFopPath: null
@@ -153,6 +156,24 @@ function createApplicationMenu() {
           click: () => {
             if (mainWindow) {
               mainWindow.webContents.send('menu-open-folder');
+            }
+          }
+        },
+        { type: 'separator' },
+        {
+          label: 'Save PDF As...',
+          accelerator: 'CmdOrCtrl+Shift+S',
+          click: () => {
+            if (mainWindow) {
+              mainWindow.webContents.send('menu-save-pdf');
+            }
+          }
+        },
+        {
+          label: 'Open PDF in Default Viewer',
+          click: () => {
+            if (mainWindow) {
+              mainWindow.webContents.send('menu-open-pdf');
             }
           }
         },
@@ -760,6 +781,40 @@ ipcMain.handle('generate-pdf', async (_event, workspacePath: string, xmlPath: st
     }
     throw error;
   }
+});
+
+// Save a generated preview PDF to a location the user picks. Resolves to null if the dialog was cancelled.
+ipcMain.handle('save-pdf-as', async (_event, workspacePath: string, pdfPath: string, xmlFile: string) => {
+  const userData = app.getPath('userData');
+  if (!pdfExport.isPreviewPdf(userData, pdfPath)) {
+    throw new Error('The preview PDF no longer exists. Generate the PDF again.');
+  }
+
+  const lastFolders = store.get('pdfExportFolders', {}) as Record<string, string>;
+  const options: SaveDialogOptions = {
+    title: 'Save PDF As',
+    defaultPath: path.join(pdfExport.defaultSaveFolder(lastFolders, workspacePath), pdfExport.suggestedPdfName(xmlFile)),
+    filters: [{ name: 'PDF files', extensions: ['pdf'] }],
+  };
+  const result = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options);
+  if (result.canceled || !result.filePath) return null;
+
+  pdfExport.exportPdf(pdfPath, result.filePath);
+  store.set('pdfExportFolders', { ...lastFolders, [pdfExport.workspaceKey(workspacePath)]: path.dirname(result.filePath) });
+  return { filePath: result.filePath };
+});
+
+// Open a generated preview PDF in the system's PDF viewer. The viewer gets a copy, so regenerating
+// (which deletes older previews) never touches the file it has open.
+ipcMain.handle('open-pdf-externally', async (_event, pdfPath: string, xmlFile: string) => {
+  const userData = app.getPath('userData');
+  if (!pdfExport.isPreviewPdf(userData, pdfPath)) {
+    throw new Error('The preview PDF no longer exists. Generate the PDF again.');
+  }
+  const copy = pdfExport.copyForViewer(userData, pdfPath, pdfExport.suggestedPdfName(xmlFile));
+  const error = await shell.openPath(copy);
+  if (error) throw new Error(error);
+  return { filePath: copy };
 });
 
 // File watcher management

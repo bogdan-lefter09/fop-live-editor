@@ -13,11 +13,12 @@ declare global {
       saveFile: (filePath: string, content: string) => Promise<{ success: boolean }>;
       generatePdf: (workspacePath: string, xmlPath: string, xslPath: string, xslFolder: string) => Promise<{
         success: boolean;
-        pdfBuffer: number[];
         outputPath: string;
-        stdout: string;
-        stderr: string;
       }>;
+      // pdfPath is a generated preview; xmlFile (the XML it came from) names the PDF.
+      // savePdfAs resolves to null if the user cancelled the save dialog.
+      savePdfAs: (workspacePath: string, pdfPath: string, xmlFile: string) => Promise<{ filePath: string } | null>;
+      openPdfExternally: (pdfPath: string, xmlFile: string) => Promise<{ filePath: string }>;
       onGenerationLog: (callback: (log: string) => void) => (() => void);
 
       // Workspace functions
@@ -136,6 +137,8 @@ declare global {
     onMenuNewWorkspace: (callback: () => void) => (() => void);
     onMenuOpenFolder: (callback: () => void) => (() => void);
     onMenuChooseFopVersion: (callback: () => void) => (() => void);
+    onMenuSavePdf: (callback: () => void) => (() => void);
+    onMenuOpenPdf: (callback: () => void) => (() => void);
 
     // Window close (see preload.ts)
     onAppCloseRequested: (callback: () => void) => (() => void);
