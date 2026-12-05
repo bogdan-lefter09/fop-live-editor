@@ -28,6 +28,8 @@ describe.skipIf(!usable)('FopServer (integration)', () => {
       buffer = buffer.slice(idx + 1);
       if (!line.startsWith('RESPONSE:')) continue;
       const response = JSON.parse(line.slice('RESPONSE:'.length));
+      // Keep the size of the raw reply line so tests can check what goes over stdout
+      Object.defineProperty(response, 'rawLength', { value: line.length, enumerable: false });
       const w = waiting.findIndex(x => x.match(response));
       if (w >= 0) waiting.splice(w, 1)[0].resolve(response);
       else seen.push(response);
@@ -91,6 +93,16 @@ describe.skipIf(!usable)('FopServer (integration)', () => {
     const pdf = fs.readFileSync(path.join(tmp, 'invoice.pdf'));
     expect(pdf.subarray(0, 4).toString()).toBe('%PDF');
     expect(pdf.length).toBeGreaterThan(1000);
+  });
+
+  it('does not send the PDF bytes back over stdout', async () => {
+    const res = await generate(path.join(examples, 'xml', 'invoice.xml'), path.join(examples, 'xsl', 'invoice.xsl'), 'small-reply.pdf');
+    expect(res.status).toBe('success');
+    expect(res).not.toHaveProperty('pdfData');
+    const pdfSize = fs.statSync(path.join(tmp, 'small-reply.pdf')).size;
+    // The reply only carries status, message and paths, so it stays small and doesn't grow with the PDF
+    expect(res.rawLength).toBeLessThan(1000);
+    expect(res.rawLength).toBeLessThan(pdfSize);
   });
 
   it('regenerates when the output already exists (repeat requests on one JVM)', async () => {
