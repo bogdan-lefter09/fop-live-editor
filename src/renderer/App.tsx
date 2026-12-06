@@ -83,6 +83,16 @@ function AppContent() {
   // warnings (shown in the Output panel and as markers in the editor)
   const [generationResults, setGenerationResults] = useState<Map<string, { failed: boolean; diagnostics: Diagnostic[] }>>(new Map());
   const activeDiagnostics = (activeWorkspaceId && generationResults.get(activeWorkspaceId)?.diagnostics) || NO_DIAGNOSTICS;
+  // Workspace ids whose latest PDF generation is still running or waiting (shows Cancel in the toolbar)
+  const [generatingWorkspaces, setGeneratingWorkspaces] = useState<Set<string>>(new Set());
+  const setGenerating = (workspaceId: string, generating: boolean) => {
+    setGeneratingWorkspaces(prev => {
+      if (prev.has(workspaceId) === generating) return prev;
+      const next = new Set(prev);
+      if (generating) next.add(workspaceId); else next.delete(workspaceId);
+      return next;
+    });
+  };
 
   // State for updates
   const [updateAvailable, setUpdateAvailable] = useState<boolean>(false);
@@ -958,6 +968,7 @@ function AppContent() {
     latestGenerationRef.current.set(currentWorkspace.id, generationId);
     const isLatest = () => latestGenerationRef.current.get(currentWorkspace.id) === generationId;
 
+    setGenerating(currentWorkspace.id, true);
     try {
       setLogs('');
 
@@ -967,6 +978,8 @@ function AppContent() {
 
       const result = await window.electronAPI.generatePdf(currentWorkspace.path, xmlPath, xslPath, xslFolder);
       if (!isLatest()) return;
+      // Cancelled: keep the previous preview and its problems. Superseded results are never the latest.
+      if (!result.success && (result.cancelled || result.superseded)) return;
 
       const diagnostics = result.diagnostics ?? [];
       setGenerationResults(prev => new Map(prev).set(currentWorkspace.id, { failed: !result.success, diagnostics }));
@@ -1003,7 +1016,15 @@ function AppContent() {
         next.delete(currentWorkspace.id);
         return next;
       });
+    } finally {
+      if (isLatest()) setGenerating(currentWorkspace.id, false);
     }
+  };
+
+  const handleCancelGeneration = (workspacePath: string) => {
+    window.electronAPI.cancelGeneration(workspacePath).catch(error => {
+      console.error('Error cancelling generation:', error);
+    });
   };
 
   // ---- Getting the PDF out: Save PDF As and Open in default PDF viewer ----
@@ -1209,6 +1230,8 @@ function AppContent() {
                       onSelectXslFile={setSelectedXslFile}
                       onToggleAutoGenerate={setAutoGenerate}
                       onGeneratePDF={handleGeneratePDF}
+                      isGenerating={generatingWorkspaces.has(workspace.id)}
+                      onCancelGeneration={() => handleCancelGeneration(workspace.path)}
                       hasPdf={workspacePdfs.has(workspace.id)}
                       onSavePdf={handleSavePdfAs}
                       onOpenPdf={handleOpenPdfExternally}

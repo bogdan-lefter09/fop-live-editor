@@ -14,15 +14,17 @@ FOP Live Editor is a Windows x64 Electron app for editing XML/XSL-FO files and p
 
 ### Bundled Java resources
 
-`assets/bundled/` holds the JRE and FOP 2.11 and is gitignored, except for `fop/server/FopServer.java`. See the README for JRE and FOP setup. The README doesn't mention that `fop/server/` also needs `gson-2.10.1.jar` and the compiled `FopServer*.class` files; without them PDF generation fails on a fresh clone.
+`assets/bundled/` holds the JRE and FOP 2.11 and is gitignored, except for `fop/server/FopServer.java`. See the README for JRE and FOP setup. `fop/server/` also needs `gson-2.10.1.jar` and the compiled `FopServer*.class` files; without them PDF generation fails.
 
-The app runs the `.class` files, so recompile after editing `FopServer.java`. Target Java 8, because the bundled JRE is Java 8. Locally, the untracked `build.bat` does this; run it from inside `assets/bundled/fop/server/`, and check its hardcoded JDK path.
+The app runs the `.class` files, so recompile after editing `FopServer.java` with `npm run build:fop-server` (`scripts/build-fop-server.mjs`). It downloads gson if it's missing, finds `javac` through `FOP_JAVA_HOME`, `JAVA_HOME` or `PATH`, and compiles for Java 8, because the bundled JRE is Java 8. `npm run package` runs it first.
 
 ## Architecture
 
 ### PDF generation
 
-`src/main/main.ts` starts `FopServer.java` as one long-lived Java process and exchanges newline-delimited JSON with it: commands on stdin, replies on stdout prefixed with `RESPONSE:` and matched by `requestId`. Stdout lines without that prefix are ignored.
+`FopServerClient` in `src/main/fopServer.ts` (no Electron imports, so tests can drive it) runs `FopServer.java` as one long-lived Java process and exchanges newline-delimited JSON with it: commands on stdin, replies on stdout prefixed with `RESPONSE:` and matched by `requestId`. Stdout lines without that prefix are ignored.
+
+Generations queue in the client, not in the server's stdin, and only one is sent at a time. That is what makes the rest possible: a newer request for a workspace replaces its older one that hasn't started yet, and a timeout, a Cancel or an out-of-memory reply kills the server and starts a new one. The timeout and heap size are app settings (`src/main/generationSettings.ts`) and apply without an app restart.
 
 The PDF always goes to a single `output.pdf` in Electron's `userData` folder, shared by all workspaces. The renderer shows it in an iframe through a `file://` URL with a timestamp to defeat caching, which is why `webSecurity` is off.
 
