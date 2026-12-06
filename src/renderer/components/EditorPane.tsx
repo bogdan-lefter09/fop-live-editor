@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import { Diagnostic, OpenFile } from '../types';
 import { markersForFile } from '../diagnostics';
+import { attachXmlEditing } from '../xmlLanguage';
 
 interface EditorPaneProps {
   openFiles: OpenFile[];
@@ -127,6 +128,9 @@ export const EditorPane = ({
             onMount={(editor, monaco) => {
               monacoRef.current = monaco;
               setEditorMounts(n => n + 1);
+              // Well-formedness markers and auto-closing tags; stops when the editor is disposed
+              const detach = attachXmlEditing(monaco, editor);
+              editor.onDidDispose(detach);
               onEditorMount(editor);
             }}
             options={{
@@ -135,6 +139,8 @@ export const EditorPane = ({
               minimap: { enabled: false },
               fontSize: 14,
               wordWrap: 'on',
+              // Renaming a start tag renames its end tag, and the other way round
+              linkedEditing: true,
               automaticLayout: true,
               guides: {
                 indentation: false,
