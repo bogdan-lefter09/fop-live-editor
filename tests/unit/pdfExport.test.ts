@@ -21,9 +21,28 @@ describe('suggestedPdfName', () => {
     expect(pdfExport.suggestedPdfName('C:\\ws\\xml\\letter.xml')).toBe('letter.pdf');
   });
 
+  it('uses another extension when asked', () => {
+    expect(pdfExport.suggestedPdfName('xml/invoice.xml', '.fo')).toBe('invoice.fo');
+  });
+
   it('falls back to output.pdf without a usable name', () => {
     expect(pdfExport.suggestedPdfName('')).toBe('output.pdf');
     expect(pdfExport.suggestedPdfName('xml/.xml')).toBe('output.pdf');
+  });
+});
+
+describe('isPreviewFo', () => {
+  it("accepts an existing FO file in this instance's preview folder, and nothing else", () => {
+    const userData = makeTempDir();
+    const pdf = makePreview(userData);
+    const fo = pdfOutput.foPathFor(pdf);
+    expect(pdfExport.isPreviewFo(userData, fo)).toBe(false); // Not there yet
+    fs.writeFileSync(fo, '<fo:root/>');
+    expect(pdfExport.isPreviewFo(userData, fo)).toBe(true);
+    expect(pdfExport.isPreviewFo(userData, pdf)).toBe(false);
+    expect(pdfExport.isPreviewPdf(userData, fo)).toBe(false);
+    const outside = write(makeTempDir(), 'x.fo', '<fo:root/>');
+    expect(pdfExport.isPreviewFo(userData, outside)).toBe(false);
   });
 });
 

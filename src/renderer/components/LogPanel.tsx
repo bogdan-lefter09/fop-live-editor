@@ -1,5 +1,5 @@
 import { Diagnostic } from '../types';
-import { formatLocation, summary, workspaceRelativePath } from '../diagnostics';
+import { canOpenDiagnostic, formatLocation, summary } from '../diagnostics';
 
 interface LogPanelProps {
   logs: string;
@@ -11,7 +11,7 @@ interface LogPanelProps {
   diagnostics?: Diagnostic[];
   // Workspace folder, to show locations relative to it and to know which can be opened
   workspacePath?: string;
-  // Opens the diagnostic's file at its line (only offered for files inside the workspace)
+  // Opens the diagnostic's file at its line (only offered for files inside the workspace and the generated FO)
   onOpenDiagnostic?: (diagnostic: Diagnostic) => void;
 }
 
@@ -43,7 +43,7 @@ export const LogPanel = ({
             <ul className="diagnostics-list" aria-label="Problems">
               {diagnostics.map((d, i) => {
                 const location = formatLocation(d, workspacePath);
-                const canOpen = !!onOpenDiagnostic && d.line !== undefined && workspaceRelativePath(d.file, workspacePath) !== null;
+                const canOpen = !!onOpenDiagnostic && canOpenDiagnostic(d, workspacePath);
                 const content = (
                   <>
                     <span className="diagnostic-icon" aria-label={d.severity}>{d.severity === 'error' ? '✗' : '⚠'}</span>
