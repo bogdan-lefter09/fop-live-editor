@@ -14,14 +14,17 @@ declare global {
       // Resolves (never rejects) with the outcome; diagnostics holds errors and warnings with their locations.
       // cancelled: stopped by cancelGeneration. superseded: a newer request for the workspace replaced it before it started.
       generatePdf: (workspacePath: string, xmlPath: string, xslPath: string, xslFolder: string) => Promise<
-        | { success: true; outputPath: string; diagnostics: Diagnostic[] }
-        | { success: false; error: string; diagnostics: Diagnostic[]; cancelled?: boolean; superseded?: boolean }
+        // foPath: the FO the stylesheet generated (next to the PDF). On failure, only if the stylesheet ran to the end.
+        | { success: true; outputPath: string; foPath: string; diagnostics: Diagnostic[] }
+        | { success: false; error: string; diagnostics: Diagnostic[]; foPath?: string; cancelled?: boolean; superseded?: boolean }
       >;
       // Stops the workspace's running or waiting generation (restarting the FOP server). Resolves to whether there was one.
       cancelGeneration: (workspacePath: string) => Promise<boolean>;
       // pdfPath is a generated preview; xmlFile (the XML it came from) names the PDF.
       // savePdfAs resolves to null if the user cancelled the save dialog.
       savePdfAs: (workspacePath: string, pdfPath: string, xmlFile: string) => Promise<{ filePath: string } | null>;
+      // Same for a generated FO file (a generate result's foPath)
+      saveFoAs: (workspacePath: string, foPath: string, xmlFile: string) => Promise<{ filePath: string } | null>;
       openPdfExternally: (pdfPath: string, xmlFile: string) => Promise<{ filePath: string }>;
       onGenerationLog: (callback: (log: string) => void) => (() => void);
 
@@ -147,6 +150,7 @@ declare global {
     onMenuOpenFolder: (callback: () => void) => (() => void);
     onMenuChooseFopVersion: (callback: () => void) => (() => void);
     onMenuSavePdf: (callback: () => void) => (() => void);
+    onMenuSaveFo: (callback: () => void) => (() => void);
     onMenuOpenPdf: (callback: () => void) => (() => void);
     onMenuOpenFopConfig: (callback: () => void) => (() => void);
     /** The workspace's FOP configuration file; writes the commented example to the root if there is none */

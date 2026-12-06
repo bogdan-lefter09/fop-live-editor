@@ -24,6 +24,8 @@ The app runs the `.class` files, so recompile after editing `FopServer.java` wit
 
 `FopServerClient` in `src/main/fopServer.ts` (no Electron imports, so tests can drive it) runs `FopServer.java` as one long-lived Java process and exchanges newline-delimited JSON with it: commands on stdin, replies on stdout prefixed with `RESPONSE:` and matched by `requestId`. Stdout lines without that prefix are ignored.
 
+Each generation has two steps. XSLT writes the FO to `preview-<n>.fo` next to the preview PDF, then FOP renders that file. That gives FOP's errors a file and line, and is what Save FO As saves. `FoWriter` in `FopServer.java` writes one element per line by breaking lines only inside tags. A normal serializer would either put everything on one line or add whitespace text that can change the PDF. Don't swap it for the stylesheet's `xsl:output` settings.
+
 Generations queue in the client, not in the server's stdin, and only one is sent at a time. That is what makes the rest possible: a newer request for a workspace replaces its older one that hasn't started yet, and a timeout, a Cancel or an out-of-memory reply kills the server and starts a new one. The timeout and heap size are app settings (`src/main/generationSettings.ts`) and apply without an app restart.
 
 The PDF always goes to a single `output.pdf` in Electron's `userData` folder, shared by all workspaces. The renderer shows it in an iframe through a `file://` URL with a timestamp to defeat caching, which is why `webSecurity` is off.

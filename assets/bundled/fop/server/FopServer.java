@@ -295,6 +295,9 @@ public class FopServer {
         ByteArrayOutputStream pdfOutputStream = new ByteArrayOutputStream();
         // Errors and warnings with their file and line, sent back with the response
         final Diagnostics diagnostics = new Diagnostics();
+        // The FO the stylesheet generates; written in step 1, rendered by FOP in step 2
+        File foFile = null;
+        boolean foWritten = false;
 
         try {
             // Validate inputs
@@ -350,7 +353,7 @@ public class FopServer {
             if (legacyFopApi) {
                 setLegacyBaseUrl(foUserAgent, baseDir);
             }
-            listenForFopEvents(foUserAgent, diagnostics);
+            foFile = new File(cmd.foPath != null && !cmd.foPath.isEmpty() ? cmd.foPath : withExtension(cmd.outputPath, ".fo"));
 
             // Create FOP instance
             Fop fop = fopFactory.newFop(MimeConstants.MIME_PDF, foUserAgent, pdfOutputStream);
@@ -394,11 +397,24 @@ public class FopServer {
             Source xmlSource = new StreamSource(xmlFile);
             xmlSource.setSystemId(xmlFile.toURI().toString());
             
-            // Setup output (FOP SAXResult)
-            Result result = new SAXResult(fop.getDefaultHandler());
-            
-            // Transform and generate PDF
-            transformer.transform(xmlSource, result);
+            // Step 1: the stylesheet writes the FO to a file, one element per line (see FoWriter)
+            Writer foOut = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(foFile), "UTF-8"));
+            FoWriter foWriter = new FoWriter(foOut);
+            try {
+                transformer.transform(xmlSource, new SAXResult(foWriter));
+            } finally {
+                foOut.close();
+            }
+            foWritten = true;
+
+            // Step 2: FOP renders that file. Parsing it from the file gives FOP's messages its lines and columns.
+            diagnostics.stage = "fo";
+            listenForFopEvents(foUserAgent, diagnostics, foFile, foWriter);
+            javax.xml.parsers.SAXParserFactory parserFactory = javax.xml.parsers.SAXParserFactory.newInstance();
+            parserFactory.setNamespaceAware(true);
+            org.xml.sax.XMLReader foReader = parserFactory.newSAXParser().getXMLReader();
+            foReader.setContentHandler(fop.getDefaultHandler());
+            foReader.parse(new org.xml.sax.InputSource(foFile.toURI().toString()));
             
             // Get PDF bytes
             byte[] pdfBytes = pdfOutputStream.toByteArray();
@@ -417,6 +433,7 @@ public class FopServer {
             );
             response.requestId = cmd.requestId;
             response.diagnostics = diagnostics.finish();
+            response.foPath = foFile.getPath();
             sendResponse(response);
 
         } catch (Exception e) {
@@ -456,6 +473,8 @@ public class FopServer {
             response.stackTrace = getStackTrace(e);
             response.requestId = cmd.requestId;
             response.diagnostics = diagnostics.finish();
+            // A complete FO helps to find what FOP didn't like; a partial one (the stylesheet failed) doesn't
+            if (foWritten) response.foPath = foFile.getPath();
             sendResponse(response);
         } catch (StackOverflowError e) {
             // Usually a template or function that calls itself without end. The stack unwinds,
@@ -483,6 +502,13 @@ public class FopServer {
         }
     }
     
+    /** path with its extension replaced, e.g. preview-1.pdf to preview-1.fo */
+    private static String withExtension(String path, String extension) {
+        int slash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+        int dot = path.lastIndexOf('.');
+        return (dot > slash ? path.substring(0, dot) : path) + extension;
+    }
+
     private static void sendResponse(Response response) {
         // Send response as JSON to stdout
         // Use a delimiter to separate messages
@@ -511,6 +537,8 @@ public class FopServer {
         String xmlPath;
         String xslPath;
         String outputPath;
+        // Where to write the generated FO; next to outputPath, with .fo, if not set
+        String foPath;
         String workingDir;
         // FOP configuration file to use, or null for FOP's defaults
         String configPath;
@@ -566,12 +594,24 @@ public class FopServer {
         }
     }
 
+    private static boolean sameUri(String a, String b) {
+        try {
+            return new File(new java.net.URI(a)).equals(new File(new java.net.URI(b)));
+        } catch (Exception e) {
+            return a.equalsIgnoreCase(b);
+        }
+    }
+
+    // "(See position 12:5)" that FOP's messages end with; the location is reported separately
+    private static final java.util.regex.Pattern FOP_POSITION =
+        java.util.regex.Pattern.compile("\\s*\\(See position -?\\d+:-?\\d+\\)");
+
     /**
-     * Reports FOP's warnings and errors (overflowing content, missing fonts, invalid FO, ...).
-     * Their locations point into the FO that the stylesheet generates in memory, not a file the user
-     * can open, so they are reported without one.
+     * Reports FOP's warnings and errors (overflowing content, missing fonts, invalid FO, ...), located
+     * in the generated FO file when FOP knows where.
      */
-    private static void listenForFopEvents(FOUserAgent userAgent, final Diagnostics diagnostics) {
+    private static void listenForFopEvents(FOUserAgent userAgent, final Diagnostics diagnostics, final File foFile, final FoWriter foWriter) {
+        final String foUri = foFile.toURI().toString();
         try {
             userAgent.getEventBroadcaster().addEventListener(new org.apache.fop.events.EventListener() {
                 public void processEvent(org.apache.fop.events.Event event) {
@@ -591,7 +631,23 @@ public class FopServer {
                     } catch (Throwable t) {
                         message = event.getEventID();
                     }
-                    diagnostics.add(level, "fo", message, null, -1, -1);
+                    String systemId = null;
+                    int line = -1, column = -1;
+                    Object loc = event.getParam("loc");
+                    if (loc instanceof org.xml.sax.Locator) {
+                        org.xml.sax.Locator locator = (org.xml.sax.Locator) loc;
+                        line = locator.getLineNumber();
+                        column = locator.getColumnNumber();
+                        systemId = locator.getSystemId() != null ? locator.getSystemId() : foUri;
+                        // FOP locates an element at the end of its start tag; point at its "<" instead
+                        int[] start = sameUri(systemId, foUri) ? foWriter.elementStart(line, column) : null;
+                        if (start != null) {
+                            line = start[0];
+                            column = start[1];
+                        }
+                    }
+                    if (message != null) message = FOP_POSITION.matcher(message).replaceAll("");
+                    diagnostics.add(level, "fo", message, line > 0 ? systemId : null, line, column);
                 }
             });
         } catch (Throwable t) {
@@ -614,7 +670,7 @@ public class FopServer {
         // A broken document can produce the same FOP warning hundreds of times
         private static final int MAX_ITEMS = 100;
         final List<Diagnostic> items = new ArrayList<Diagnostic>();
-        // "xslt" while compiling the stylesheet, "transform" while running it
+        // "xslt" while compiling the stylesheet, "transform" while running it, "fo" while FOP renders the FO
         String stage = "xslt";
         // Set once the input XML failed to parse: the XSLT processor then reports the same error
         // again, wrapped and without a location
@@ -744,13 +800,14 @@ public class FopServer {
             while (root.getCause() != null && root.getCause() != root) root = root.getCause();
             String message = root.getMessage() != null ? root.getMessage() : e.getMessage();
             boolean fromFop = root.getClass().getName().startsWith("org.apache.fop.");
-            add("error", fromFop ? "fo" : stage.equals("xslt") ? "xslt" : "fo", message, null, -1, -1);
+            add("error", fromFop || stage.equals("fo") ? "fo" : "xslt", message, null, -1, -1);
         }
 
         private String sourceOf(String systemId, File xmlFile) {
             String file = toFilePath(systemId);
             if (xmlFile != null && file != null && file.equalsIgnoreCase(xmlFile.getAbsolutePath())) return "xml";
             if (file != null && file.toLowerCase().endsWith(".xml")) return "xml";
+            if (file != null && file.toLowerCase().endsWith(".fo")) return "fo";
             return "xslt";
         }
 
@@ -822,6 +879,198 @@ public class FopServer {
         }
     }
 
+    /**
+     * Writes the FO that the stylesheet produces to a file, one element per line, without changing its content.
+     *
+     * An XSLT serializer either puts everything on one line, which makes FOP's line numbers useless, or
+     * indents by adding whitespace text, which can change the PDF (a space between two fo:inline). This
+     * writer breaks lines only inside tags, before their closing ">" (or "/>"), where whitespace isn't
+     * content. When text follows a tag, the tag isn't broken, so text keeps its exact place. Comments are
+     * dropped: FOP ignores them.
+     *
+     * A parser locates an element at the end of its start tag, which this layout puts on the next line.
+     * elementStart maps such a position back to where the element's "<" is.
+     */
+    static class FoWriter extends org.xml.sax.helpers.DefaultHandler {
+        private final Writer out;
+        private final Map<String, String> pendingNamespaces = new java.util.LinkedHashMap<String, String>();
+        // Closing of the last tag (">" or "/>"), not written yet: what comes next decides whether a line break goes before it
+        private String pendingClose = null;
+        // Depth of the next tag
+        private int depth = 0;
+        // Set by startElement until something else happens, so an element without content becomes <x/>
+        private boolean openStartTag = false;
+        // Position after the last character written: 1-based line, characters on that line so far
+        private int line = 1;
+        private int column = 0;
+        // Where the start tag whose closing is pending begins ({line, column} of its "<"), or null
+        private int[] pendingStart = null;
+        // Per line: the start tags that end on it, as {column of their last character, line and column of their "<"}
+        private final Map<Integer, List<int[]>> startTagEnds = new HashMap<Integer, List<int[]>>();
+
+        FoWriter(Writer out) {
+            this.out = out;
+        }
+
+        public void startDocument() throws org.xml.sax.SAXException {
+            write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+        }
+
+        public void endDocument() throws org.xml.sax.SAXException {
+            flushClose(false);
+            write("\n");
+            try {
+                out.flush();
+            } catch (IOException e) {
+                throw new org.xml.sax.SAXException(e);
+            }
+        }
+
+        public void startPrefixMapping(String prefix, String uri) {
+            pendingNamespaces.put(prefix == null ? "" : prefix, uri);
+        }
+
+        public void startElement(String uri, String localName, String qName, org.xml.sax.Attributes atts)
+                throws org.xml.sax.SAXException {
+            flushClose(true);
+            pendingStart = new int[] { line, column + 1 };
+            StringBuilder tag = new StringBuilder("<").append(qName);
+            // Some processors also pass the declarations as xmlns attributes; write each one once
+            Map<String, String> namespaces = new java.util.LinkedHashMap<String, String>(pendingNamespaces);
+            pendingNamespaces.clear();
+            List<String[]> attributes = new ArrayList<String[]>();
+            for (int i = 0; i < atts.getLength(); i++) {
+                String name = atts.getQName(i);
+                if (name.equals("xmlns")) {
+                    if (!namespaces.containsKey("")) namespaces.put("", atts.getValue(i));
+                } else if (name.startsWith("xmlns:")) {
+                    String prefix = name.substring(6);
+                    if (!namespaces.containsKey(prefix)) namespaces.put(prefix, atts.getValue(i));
+                } else {
+                    attributes.add(new String[] { name, atts.getValue(i) });
+                }
+            }
+            for (Map.Entry<String, String> ns : namespaces.entrySet()) {
+                tag.append(ns.getKey().isEmpty() ? " xmlns" : " xmlns:" + ns.getKey());
+                tag.append("=\"").append(escape(ns.getValue(), true)).append('"');
+            }
+            for (String[] a : attributes) {
+                tag.append(' ').append(a[0]).append("=\"").append(escape(a[1], true)).append('"');
+            }
+            write(tag.toString());
+            pendingClose = ">";
+            openStartTag = true;
+            depth++;
+        }
+
+        public void endElement(String uri, String localName, String qName) throws org.xml.sax.SAXException {
+            depth--;
+            if (openStartTag) {
+                pendingClose = "/>";
+                openStartTag = false;
+                return;
+            }
+            flushClose(true);
+            write("</" + qName);
+            pendingClose = ">";
+            pendingStart = null;
+        }
+
+        public void characters(char[] ch, int start, int length) throws org.xml.sax.SAXException {
+            if (length == 0) return;
+            flushClose(false);
+            write(escape(new String(ch, start, length), false));
+        }
+
+        public void ignorableWhitespace(char[] ch, int start, int length) throws org.xml.sax.SAXException {
+            characters(ch, start, length);
+        }
+
+        public void processingInstruction(String target, String data) throws org.xml.sax.SAXException {
+            flushClose(false);
+            write("<?" + target + (data == null || data.isEmpty() ? "" : " " + data) + "?>");
+        }
+
+        /** Writes the last tag's closing; before a tag, on a new line indented to that tag's depth */
+        private void flushClose(boolean beforeTag) throws org.xml.sax.SAXException {
+            openStartTag = false;
+            if (pendingClose == null) return;
+            StringBuilder s = new StringBuilder();
+            if (beforeTag) {
+                s.append('\n');
+                for (int i = 0; i < depth; i++) s.append("  ");
+            }
+            s.append(pendingClose);
+            pendingClose = null;
+            write(s.toString());
+            if (pendingStart != null) {
+                List<int[]> ends = startTagEnds.get(line);
+                if (ends == null) startTagEnds.put(line, ends = new ArrayList<int[]>());
+                ends.add(new int[] { column, pendingStart[0], pendingStart[1] });
+                pendingStart = null;
+            }
+        }
+
+        /**
+         * The {line, column} of the "<" of the element whose start tag ends at this position (as a parser
+         * reports it: at or just after the tag's last character), or null if no start tag ends there.
+         */
+        int[] elementStart(int atLine, int atColumn) {
+            List<int[]> ends = startTagEnds.get(atLine);
+            if (ends == null) return null;
+            int[] best = null;
+            for (int[] end : ends) {
+                // Parsers differ on whether the column is the tag's last character or the one after it
+                if (end[0] <= atColumn && (best == null || end[0] > best[0])) best = end;
+            }
+            if (best == null) best = ends.get(0);
+            return new int[] { best[1], best[2] };
+        }
+
+        private void write(String s) throws org.xml.sax.SAXException {
+            for (int i = 0; i < s.length(); i++) {
+                if (s.charAt(i) == '\n') {
+                    line++;
+                    column = 0;
+                } else {
+                    column++;
+                }
+            }
+            try {
+                out.write(s);
+            } catch (IOException e) {
+                throw new org.xml.sax.SAXException(e);
+            }
+        }
+
+        /** Escapes text so that parsing it gives back exactly the same characters */
+        static String escape(String s, boolean attribute) {
+            StringBuilder b = null;
+            for (int i = 0; i < s.length(); i++) {
+                char c = s.charAt(i);
+                String r = null;
+                switch (c) {
+                    case '&': r = "&amp;"; break;
+                    case '<': r = "&lt;"; break;
+                    case '>': r = "&gt;"; break;
+                    // Parsers turn CR (and CR LF) into LF, and tabs and line feeds in attributes into spaces
+                    case '\r': r = "&#13;"; break;
+                    case '"': if (attribute) r = "&quot;"; break;
+                    case '\n': if (attribute) r = "&#10;"; break;
+                    case '\t': if (attribute) r = "&#9;"; break;
+                    default: break;
+                }
+                if (r != null) {
+                    if (b == null) b = new StringBuilder(s.length() + 16).append(s, 0, i);
+                    b.append(r);
+                } else if (b != null) {
+                    b.append(c);
+                }
+            }
+            return b == null ? s : b.toString();
+        }
+    }
+
     // Response structure
     static class Response {
         String status;
@@ -833,6 +1082,8 @@ public class FopServer {
         int requestId;
         // Set when a request ran out of memory; the app then restarts the server
         boolean outOfMemory;
+        // The FO file the stylesheet generated, when it was written completely
+        String foPath;
         
         Response(String status, String message, String outputPath) {
             this.status = status;

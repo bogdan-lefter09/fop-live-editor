@@ -15,6 +15,9 @@ interface ToolbarProps {
   // Whether the preview shows a PDF that can be saved or opened
   hasPdf: boolean;
   onSavePdf: () => void;
+  // Whether the latest generation left an FO file that can be saved (also when FOP then failed)
+  hasFo: boolean;
+  onSaveFo: () => void;
   onOpenPdf: () => void;
 }
 
@@ -31,6 +34,8 @@ export const Toolbar = ({
   onCancelGeneration,
   hasPdf,
   onSavePdf,
+  hasFo,
+  onSaveFo,
   onOpenPdf,
 }: ToolbarProps) => {
   // Flatten the file tree to get all files with their relative paths
@@ -125,6 +130,14 @@ export const Toolbar = ({
           title="Save the generated PDF (Ctrl+Shift+S)"
         >
           Save PDF As...
+        </button>
+        <button
+          className="btn btn-secondary"
+          onClick={onSaveFo}
+          disabled={!hasFo}
+          title="Save the XSL-FO the stylesheet generated, which FOP rendered"
+        >
+          Save FO As...
         </button>
         <button
           className="btn btn-secondary"

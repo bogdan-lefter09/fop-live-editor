@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   generatePdf: (workspacePath: string, xmlPath: string, xslPath: string, xslFolder: string) => ipcRenderer.invoke('generate-pdf', workspacePath, xmlPath, xslPath, xslFolder),
   cancelGeneration: (workspacePath: string) => ipcRenderer.invoke('cancel-generation', workspacePath),
   savePdfAs: (workspacePath: string, pdfPath: string, xmlFile: string) => ipcRenderer.invoke('save-pdf-as', workspacePath, pdfPath, xmlFile),
+  saveFoAs: (workspacePath: string, foPath: string, xmlFile: string) => ipcRenderer.invoke('save-fo-as', workspacePath, foPath, xmlFile),
   openPdfExternally: (pdfPath: string, xmlFile: string) => ipcRenderer.invoke('open-pdf-externally', pdfPath, xmlFile),
   onGenerationLog: (callback: (log: string) => void) => {
     const listener = (_event: any, log: string) => callback(log);
@@ -127,6 +128,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const handler = () => callback();
     ipcRenderer.on('menu-save-pdf', handler);
     return () => ipcRenderer.removeListener('menu-save-pdf', handler);
+  },
+  onMenuSaveFo: (callback: () => void) => {
+    const handler = () => callback();
+    ipcRenderer.on('menu-save-fo', handler);
+    return () => ipcRenderer.removeListener('menu-save-fo', handler);
   },
   onMenuOpenPdf: (callback: () => void) => {
     const handler = () => callback();

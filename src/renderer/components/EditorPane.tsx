@@ -94,6 +94,7 @@ export const EditorPane = ({
           <div
             key={file.modelId}
             className={`inner-tab ${activeFileIndex === index ? 'active' : ''}`}
+            title={file.readOnly ? 'Read-only: the FO the stylesheet generated' : undefined}
             onClick={() => onSelectFile(index)}
           >
             <span className="tab-name">
@@ -129,6 +130,8 @@ export const EditorPane = ({
               onEditorMount(editor);
             }}
             options={{
+              // The generated FO: changing it would change nothing, since the next generation replaces it
+              readOnly: !!activeFile.readOnly,
               minimap: { enabled: false },
               fontSize: 14,
               wordWrap: 'on',
