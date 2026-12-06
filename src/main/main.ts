@@ -715,6 +715,14 @@ async function savePreviewAs(kind: 'pdf' | 'fo', workspacePath: string, previewP
 ipcMain.handle('save-pdf-as', (_event, workspacePath: string, pdfPath: string, xmlFile: string) =>
   savePreviewAs('pdf', workspacePath, pdfPath, xmlFile));
 
+// The bytes of a preview PDF, for the renderer's pdf.js viewer. Only files in this instance's preview folder.
+ipcMain.handle('read-preview-pdf', async (_event, pdfPath: string) => {
+  if (!pdfExport.isPreviewPdf(app.getPath('userData'), pdfPath)) {
+    throw new Error('The preview PDF no longer exists. Generate the PDF again.');
+  }
+  return fs.promises.readFile(pdfPath);
+});
+
 ipcMain.handle('save-fo-as', (_event, workspacePath: string, foPath: string, xmlFile: string) =>
   savePreviewAs('fo', workspacePath, foPath, xmlFile));
 

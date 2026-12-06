@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   generatePdf: (workspacePath: string, xmlPath: string, xslPath: string, xslFolder: string) => ipcRenderer.invoke('generate-pdf', workspacePath, xmlPath, xslPath, xslFolder),
   cancelGeneration: (workspacePath: string) => ipcRenderer.invoke('cancel-generation', workspacePath),
   savePdfAs: (workspacePath: string, pdfPath: string, xmlFile: string) => ipcRenderer.invoke('save-pdf-as', workspacePath, pdfPath, xmlFile),
+  readPreviewPdf: (pdfPath: string) => ipcRenderer.invoke('read-preview-pdf', pdfPath),
   saveFoAs: (workspacePath: string, foPath: string, xmlFile: string) => ipcRenderer.invoke('save-fo-as', workspacePath, foPath, xmlFile),
   openPdfExternally: (pdfPath: string, xmlFile: string) => ipcRenderer.invoke('open-pdf-externally', pdfPath, xmlFile),
   onGenerationLog: (callback: (log: string) => void) => {

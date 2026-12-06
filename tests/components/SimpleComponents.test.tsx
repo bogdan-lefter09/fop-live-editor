@@ -9,6 +9,13 @@ import { LogPanel } from '../../src/renderer/components/LogPanel';
 import { PdfViewer } from '../../src/renderer/components/PdfViewer';
 import type { Diagnostic } from '../../src/renderer/types';
 
+// pdf.js needs browser APIs that jsdom lacks; the E2E tests cover the real viewer
+vi.mock('../../src/renderer/components/PdfJsViewer', () => ({
+  PdfJsViewer: ({ label, pdfPath, pdfUrl }: { label: string; pdfPath: string; pdfUrl: string }) => (
+    <div role="document" aria-label={label} data-path={pdfPath} data-src={pdfUrl} />
+  ),
+}));
+
 describe('Toolbar', () => {
   const files = {
     xml: [{ name: 'b.xml', path: 'b.xml', type: 'file' as const }, { name: 'sub', path: 'sub', type: 'folder' as const, children: [{ name: 'a.xml', path: 'a.xml', type: 'file' as const }] }],
@@ -246,13 +253,15 @@ describe('LogPanel', () => {
 });
 
 describe('PdfViewer', () => {
-  it('renders the PDF in an iframe', () => {
-    render(<PdfViewer pdfUrl="file:///x.pdf?t=1" workspaceName="WS" failed={false} />);
-    expect(screen.getByTitle('PDF Preview - WS')).toHaveAttribute('src', 'file:///x.pdf?t=1');
+  it('shows the PDF in the pdf.js viewer', () => {
+    render(<PdfViewer pdfUrl="file:///x.pdf?t=1" pdfPath="C:\data\output.pdf" workspaceName="WS" failed={false} />);
+    const viewer = screen.getByRole('document', { name: 'PDF Preview - WS' });
+    expect(viewer).toHaveAttribute('data-path', String.raw`C:\data\output.pdf`);
+    expect(viewer).toHaveAttribute('data-src', 'file:///x.pdf?t=1');
   });
 
   it('names the XML and XSL that produced the PDF', () => {
-    render(<PdfViewer pdfUrl="file:///x.pdf" workspaceName="WS" failed={false} source={{ xmlFile: 'xml/sub/invoice.xml', xslFile: 'xsl/invoice.xsl' }} />);
+    render(<PdfViewer pdfUrl="file:///x.pdf" pdfPath="C:\output.pdf" workspaceName="WS" failed={false} source={{ xmlFile: 'xml/sub/invoice.xml', xslFile: 'xsl/invoice.xsl' }} />);
     const header = screen.getByLabelText('Rendered from');
     expect(header).toHaveTextContent('sub/invoice.xml×invoice.xsl');
     expect(within(header).getByText('sub/invoice.xml')).toHaveAttribute('title', 'xml/sub/invoice.xml');
@@ -260,7 +269,7 @@ describe('PdfViewer', () => {
   });
 
   it('says when the toolbar selects other files than the ones shown', () => {
-    render(<PdfViewer pdfUrl="file:///x.pdf" workspaceName="WS" failed={false} source={{ xmlFile: 'xml/a.xml', xslFile: 'xsl/a.xsl' }} selectionChanged />);
+    render(<PdfViewer pdfUrl="file:///x.pdf" pdfPath="C:\output.pdf" workspaceName="WS" failed={false} source={{ xmlFile: 'xml/a.xml', xslFile: 'xsl/a.xsl' }} selectionChanged />);
     expect(screen.getByText(/other files selected; not generated yet/)).toBeInTheDocument();
   });
 

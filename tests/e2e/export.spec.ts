@@ -26,7 +26,7 @@ test.describe('getting the PDF out (needs real FOP)', () => {
     await l.page.locator('select:visible').nth(0).selectOption({ label: 'invoice.xml' });
     await l.page.locator('select:visible').nth(1).selectOption({ label: 'invoice.xsl' });
     await l.page.getByRole('button', { name: 'Generate PDF' }).click();
-    await expect(l.page.locator('iframe[title="PDF Preview - ws"]')).toBeVisible({ timeout: 60_000 });
+    await expect(l.page.locator('[aria-label="PDF Preview - ws"]')).toBeVisible({ timeout: 60_000 });
   }
 
   const isPdf = (file: string) => fs.readFileSync(file).subarray(0, 4).toString() === '%PDF';
@@ -103,7 +103,7 @@ test.describe('getting the PDF out (needs real FOP)', () => {
     await expect.poll(() => l.app.evaluate(() => (globalThis as any).openedPaths.length)).toBe(1);
 
     const opened: string = await l.app.evaluate(() => (globalThis as any).openedPaths[0]);
-    const src = await l.page.locator('iframe[title="PDF Preview - ws"]').getAttribute('src');
+    const src = await l.page.locator('[aria-label="PDF Preview - ws"]').getAttribute('data-src');
     const preview = decodeURI(src!.replace('file:///', '').split('?')[0]);
     expect(path.basename(opened)).toBe('invoice.pdf');
     expect(path.resolve(opened)).not.toBe(path.resolve(preview));
@@ -112,7 +112,7 @@ test.describe('getting the PDF out (needs real FOP)', () => {
     // Regenerating replaces the preview but leaves the copy the viewer has open
     await l.page.getByRole('button', { name: 'Generate PDF' }).click();
     await expect.poll(async () => {
-      const s = await l.page.locator('iframe[title="PDF Preview - ws"]').getAttribute('src');
+      const s = await l.page.locator('[aria-label="PDF Preview - ws"]').getAttribute('data-src');
       return decodeURI(s!.replace('file:///', '').split('?')[0]);
     }, { timeout: 60_000 }).not.toBe(preview);
     expect(fs.existsSync(opened)).toBe(true);
