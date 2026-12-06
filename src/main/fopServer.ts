@@ -137,12 +137,20 @@ export class FopServerClient {
   stop(): Promise<void> {
     this.stopped = true;
     for (const job of this.queue.splice(0)) job.resolve({ kind: 'cancelled' });
+    // A server busy with a generation may never read 'shutdown' (a stylesheet that loops forever)
+    const busy = !!this.active;
     if (this.active) this.finishActive({ kind: 'cancelled' });
     const server = this.server;
     this.server = null;
     if (!server || server.child.exitCode !== null) return Promise.resolve();
     const exited = new Promise<void>(resolve => server.child.once('exit', () => resolve()));
     server.ending = true;
+    if (busy) {
+      // Kill it now: the app may exit before a delayed kill runs, and on Windows a child process
+      // outlives its parent, so the Java process would keep running
+      server.child.kill();
+      return exited;
+    }
     try {
       server.child.stdin.write(JSON.stringify({ action: 'shutdown', requestId: 0 }) + '\n');
     } catch {

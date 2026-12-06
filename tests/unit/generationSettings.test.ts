@@ -5,6 +5,9 @@ describe('generationSettings.normalize', () => {
   it('uses the defaults for missing or invalid values', () => {
     expect(normalize(undefined)).toEqual(DEFAULTS);
     expect(normalize({ timeoutSeconds: 'abc', heapMb: NaN })).toEqual(DEFAULTS);
+    // Number('') and Number(null) are 0, which would otherwise become the minimum
+    expect(normalize({ timeoutSeconds: '', heapMb: null })).toEqual(DEFAULTS);
+    expect(normalize({ timeoutSeconds: '  ' })).toEqual(DEFAULTS);
   });
 
   it('keeps values in range and rounds them', () => {
