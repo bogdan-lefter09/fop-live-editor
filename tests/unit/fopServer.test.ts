@@ -284,7 +284,22 @@ describe('FopServerClient', () => {
     client.stop();
     expect(await running).toEqual({ kind: 'cancelled' });
     expect(await waiting).toEqual({ kind: 'cancelled' });
-    expect(servers[0].commands.some(c => c.action === 'shutdown')).toBe(true);
+    // Busy, perhaps in an endless loop that never reads stdin: killed at once, not asked to shut down
+    expect(servers[0].killed).toBe(true);
+    expect(servers[0].commands.some(c => c.action === 'shutdown')).toBe(false);
     expect((await generate(client, 'w1')).kind).toBe('serverFailed');
+  });
+
+  it('asks an idle server to shut down, and kills it only if it has not exited a second later', async () => {
+    vi.useFakeTimers();
+    const { client, servers } = setup();
+    client.start();
+    servers[0].ready();
+    const stopped = client.stop();
+    expect(servers[0].commands.map(c => c.action)).toEqual(['shutdown']);
+    expect(servers[0].killed).toBe(false);
+    vi.advanceTimersByTime(1000);
+    expect(servers[0].killed).toBe(true);
+    await stopped;
   });
 });
