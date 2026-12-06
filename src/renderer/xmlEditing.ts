@@ -283,9 +283,14 @@ export function formatXml(text: string, indentUnit = '  '): string | null {
 
   // Whitespace that goes before a child at the given depth, replacing the whitespace `gap` that was there
   const separator = (gap: string, depth: number): string => {
+    if (!isStylesheet) {
+      // The whitespace is data: keep every line break and anything before the last one, and replace
+      // only the indentation after it
+      const lastNewline = gap.lastIndexOf('\n');
+      return lastNewline < 0 ? gap : gap.slice(0, lastNewline + 1) + indentUnit.repeat(depth);
+    }
+    // In a stylesheet whitespace-only text is ignored: one child per line, and at most one blank line
     const newlines = (gap.match(/\n/g) ?? []).length;
-    if (newlines === 0 && !isStylesheet) return gap;
-    // Keep at most one blank line
     return '\n'.repeat(Math.min(Math.max(newlines, 1), 2)) + indentUnit.repeat(depth);
   };
 

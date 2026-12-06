@@ -15,6 +15,8 @@ export const LIMITS = {
 };
 
 function clampInt(value: unknown, fallback: number, { min, max }: { min: number; max: number }): number {
+  // Number('') and Number(null) are 0: treat them as missing, not as a value to raise to the minimum
+  if (value === null || value === undefined || (typeof value === 'string' && value.trim() === '')) return fallback;
   const n = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, Math.round(n)));

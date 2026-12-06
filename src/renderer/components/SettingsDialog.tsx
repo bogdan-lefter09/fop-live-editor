@@ -27,6 +27,7 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({ isOpen, onClose, before
   // Kept as text while editing; main clamps the saved values to their range
   const [timeoutSeconds, setTimeoutSeconds] = useState('60');
   const [heapMb, setHeapMb] = useState('512');
+  const [generationError, setGenerationError] = useState('');
 
   const [initialFop, setInitialFop] = useState<PathSettings>({ useBundled: true, customPath: null });
   const [initialJre, setInitialJre] = useState<PathSettings>({ useBundled: true, customPath: null });
@@ -64,6 +65,7 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({ isOpen, onClose, before
       setSkipDeleteConfirmState(skipConfirm);
       setTimeoutSeconds(String(generation.timeoutSeconds));
       setHeapMb(String(generation.heapMb));
+      setGenerationError('');
     } catch (error) {
       console.error('Failed to load settings:', error);
     }
@@ -127,6 +129,14 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({ isOpen, onClose, before
         setIsLoading(false);
         return;
       }
+      // An empty field would otherwise save as 0, which the main process raises to the minimum (a 5 s timeout)
+      const isWholeNumber = (value: string) => /^\s*\d+\s*$/.test(value);
+      if (!isWholeNumber(timeoutSeconds) || !isWholeNumber(heapMb)) {
+        setGenerationError('Enter a whole number for the timeout and the maximum memory');
+        setIsLoading(false);
+        return;
+      }
+      setGenerationError('');
 
       const finalFop = { useBundled: fopSettings.useBundled, customFopPath: fopSelectedPath || undefined };
       const finalJre = { useBundled: jreSettings.useBundled, customJrePath: jreSelectedPath || undefined };
@@ -263,6 +273,7 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({ isOpen, onClose, before
                 disabled={isLoading}
               />
             </label>
+            {generationError && <div className="validation-error">{generationError}</div>}
             <div className="settings-hint">
               A generation that runs longer than the timeout is stopped. Changing the memory limit restarts the FOP server, without restarting the app.
             </div>

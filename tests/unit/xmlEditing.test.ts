@@ -96,8 +96,15 @@ describe('formatXml', () => {
     expect(formatXml('<a>\n<b>\n        <c/>\n</b>\n</a>\n', '\t')).toBe('<a>\n\t<b>\n\t\t<c/>\n\t</b>\n</a>\n');
   });
 
-  it('keeps one blank line at most', () => {
-    expect(formatXml('<a>\n\n\n\n<b/>\n</a>')).toBe('<a>\n\n  <b/>\n</a>');
+  it('keeps one blank line at most in a stylesheet', () => {
+    const open = `<xsl:stylesheet version="1.0" ${XSL}>`;
+    expect(formatXml(`${open}\n\n\n\n<xsl:template/>\n</xsl:stylesheet>`)).toBe(`${open}\n\n  <xsl:template/>\n</xsl:stylesheet>`);
+  });
+
+  it('in other XML, keeps every line break and the whitespace before it, and only re-indents', () => {
+    // The whitespace may reach the PDF, e.g. in a block with linefeed-treatment="preserve"
+    expect(formatXml('<a>\n\n\n\n<b/>\n</a>')).toBe('<a>\n\n\n\n  <b/>\n</a>');
+    expect(formatXml('<a>  \n<b/> \t\n</a>')).toBe('<a>  \n  <b/> \t\n</a>');
   });
 
   it('in XML other than a stylesheet, neither adds nor removes line breaks', () => {
