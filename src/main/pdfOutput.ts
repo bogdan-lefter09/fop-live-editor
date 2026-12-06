@@ -2,14 +2,15 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
-// Where generated preview PDFs go: userData/pdf-output/<pid>/<workspace hash>/preview-<n>.pdf.
+// Where generated preview PDFs go: userData/pdf-output/<pid>/<workspace hash>/preview-<n>.pdf, with the
+// FO the stylesheet generated for it next to it as preview-<n>.fo.
 // Each running app instance has its own folder, and in it each workspace has its own folder. Each
 // generation writes a new file, so one workspace never overwrites the PDF another is showing, a file
 // that is still open in the viewer is never written to, and starting a second instance doesn't
 // delete the previews the first one is showing.
 
 export const OUTPUT_FOLDER = 'pdf-output';
-const FILE_PATTERN = /^preview-(\d+)\.pdf$/;
+const FILE_PATTERN = /^preview-(\d+)\.(?:pdf|fo)$/;
 
 /**
  * Folder for a workspace's preview PDFs in this app instance (pid). Windows paths are
@@ -44,8 +45,13 @@ export function newOutputPath(dir: string): string {
   return path.join(dir, `preview-${nextSequence()}.pdf`);
 }
 
+/** The FO file that goes with a preview PDF: preview-<n>.fo next to preview-<n>.pdf */
+export function foPathFor(pdfPath: string): string {
+  return pdfPath.replace(/\.pdf$/i, '') + '.fo';
+}
+
 /**
- * Deletes the previews in keep's folder that are older than keep. Newer ones are left alone: they
+ * Deletes the previews (PDFs and their FO files) in keep's folder that are older than keep. Newer ones are left alone: they
  * belong to a generation that finished after this one. Files that can't be deleted (still open) are
  * skipped and picked up next time.
  */
