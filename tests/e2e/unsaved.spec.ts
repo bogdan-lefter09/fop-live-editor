@@ -191,6 +191,6 @@ test('Cancel on unsaved edits when restarting after a FOP change keeps the app r
   await l.page.locator('select:visible').nth(0).selectOption({ label: 'invoice.xml' });
   await l.page.locator('select:visible').nth(1).selectOption({ label: 'invoice.xsl' });
   await l.page.getByRole('button', { name: /generate/i }).first().click();
-  await expect(l.page.locator('iframe[title^="PDF Preview"]')).toBeVisible({ timeout: 60_000 });
+  await expect(l.page.locator('[aria-label^="PDF Preview"]')).toBeVisible({ timeout: 60_000 });
   await l.close();
 });

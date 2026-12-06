@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import { Diagnostic, OpenFile } from '../types';
 import { markersForFile } from '../diagnostics';
+import { attachXmlEditing } from '../xmlLanguage';
 
 interface EditorPaneProps {
   openFiles: OpenFile[];
@@ -94,6 +95,7 @@ export const EditorPane = ({
           <div
             key={file.modelId}
             className={`inner-tab ${activeFileIndex === index ? 'active' : ''}`}
+            title={file.readOnly ? 'Read-only: the FO the stylesheet generated' : undefined}
             onClick={() => onSelectFile(index)}
           >
             <span className="tab-name">
@@ -126,12 +128,19 @@ export const EditorPane = ({
             onMount={(editor, monaco) => {
               monacoRef.current = monaco;
               setEditorMounts(n => n + 1);
+              // Well-formedness markers and auto-closing tags; stops when the editor is disposed
+              const detach = attachXmlEditing(monaco, editor);
+              editor.onDidDispose(detach);
               onEditorMount(editor);
             }}
             options={{
+              // The generated FO: changing it would change nothing, since the next generation replaces it
+              readOnly: !!activeFile.readOnly,
               minimap: { enabled: false },
               fontSize: 14,
               wordWrap: 'on',
+              // Renaming a start tag renames its end tag, and the other way round
+              linkedEditing: true,
               automaticLayout: true,
               guides: {
                 indentation: false,
