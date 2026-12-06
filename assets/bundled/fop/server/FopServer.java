@@ -17,6 +17,9 @@ import com.google.gson.*;
  */
 public class FopServer {
     private static final Gson gson = new Gson();
+    // The request being processed, so that an error escaping processCommand still answers it.
+    // The app ignores a reply with another id and would wait for the timeout.
+    private static int currentRequestId = 0;
     // FOP resolves relative URIs in the FO (fo:external-graphic, fonts, ...) against the factory's
     // base URI, and in FOP 2.x that is fixed when the factory is created. The FOP configuration file
     // (fop.xconf) is also read when the factory is created. So we keep one factory per base directory
@@ -42,8 +45,9 @@ public class FopServer {
             while ((line = reader.readLine()) != null) {
                 try {
                     processCommand(line);
-                } catch (Exception e) {
-                    sendError("Command processing error: " + e.getMessage(), getStackTrace(e), 0);
+                } catch (Throwable t) {
+                    // Throwable, not Exception: an Error escaping here would end the server
+                    sendError("Command processing error: " + t, getStackTrace(t), currentRequestId);
                 }
             }
         } catch (Exception e) {
@@ -268,7 +272,9 @@ public class FopServer {
     
     private static void processCommand(String jsonCommand) {
         try {
+            currentRequestId = 0;
             Command cmd = gson.fromJson(jsonCommand, Command.class);
+            currentRequestId = cmd.requestId;
             
             if ("generate".equals(cmd.action)) {
                 generatePdf(cmd);
@@ -456,11 +462,37 @@ public class FopServer {
             response.requestId = cmd.requestId;
             response.diagnostics = diagnostics.finish();
             sendResponse(response);
+        } catch (StackOverflowError e) {
+            // Usually a template or function that calls itself without end. The stack unwinds,
+            // so the server is fine and keeps running.
+            String message = "Stack overflow: the stylesheet probably calls a template or function recursively without end.";
+            diagnostics.add("error", "xslt", message, null, -1, -1);
+            Response response = new Response("error", "PDF generation failed: " + message, null);
+            response.requestId = cmd.requestId;
+            response.diagnostics = diagnostics.finish();
+            sendResponse(response);
+        } catch (OutOfMemoryError e) {
+            // Unlike a stack overflow, this can leave the JVM in a bad state. The app restarts the server
+            // when it sees outOfMemory. The request's objects are unreachable by now, so there's room to reply.
+            pdfOutputStream = null;
+            Response response = new Response("error", "PDF generation ran out of memory.", null);
+            response.outOfMemory = true;
+            response.requestId = cmd.requestId;
+            sendResponse(response);
+        } catch (Throwable t) {
+            // Any other Error, such as a NoSuchMethodError or LinkageError from an older FOP the user chose,
+            // or an InternalError from AWT. Report it like an exception; the server keeps running.
+            diagnostics.addException(t);
+            Response response = new Response("error", "PDF generation failed: " + t, null);
+            response.stackTrace = getStackTrace(t);
+            response.requestId = cmd.requestId;
+            response.diagnostics = diagnostics.finish();
+            sendResponse(response);
         } finally {
             // The factory is shared; don't keep this request's listener on it
             transformerFactory.setErrorListener(new DiagnosticErrorListener(null, null));
             try {
-                pdfOutputStream.close();
+                if (pdfOutputStream != null) pdfOutputStream.close();
             } catch (IOException ignored) {}
         }
     }
@@ -480,7 +512,7 @@ public class FopServer {
         sendResponse(response);
     }
     
-    private static String getStackTrace(Exception e) {
+    private static String getStackTrace(Throwable e) {
         StringWriter sw = new StringWriter();
         PrintWriter pw = new PrintWriter(sw);
         e.printStackTrace(pw);
@@ -709,7 +741,7 @@ public class FopServer {
         }
 
         /** From an exception the listeners didn't see */
-        void addException(Exception e) {
+        void addException(Throwable e) {
             TransformerException te = findCause(e, TransformerException.class);
             if (te != null && (te.getLocator() != null || findCause(te, org.xml.sax.SAXParseException.class) != null)) {
                 addTransformerException("error", te, null);
@@ -813,6 +845,8 @@ public class FopServer {
         // Errors and warnings of a generate request, with locations (see Diagnostic)
         List<Diagnostic> diagnostics;
         int requestId;
+        // Set when a request ran out of memory; the app then restarts the server
+        boolean outOfMemory;
         
         Response(String status, String message, String outputPath) {
             this.status = status;
