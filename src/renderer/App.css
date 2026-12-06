@@ -959,6 +959,34 @@ body.resizing * {
   cursor: not-allowed;
 }
 
+/* Which XML and XSL produced the PDF shown */
+.pdf-source {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: #cccccc;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.pdf-source-file {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pdf-source-times {
+  color: #858585;
+}
+
+.pdf-source-note {
+  color: #cca700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .pdf-viewer {
   flex: 1;
   border: 1px solid #3c3c3c;
