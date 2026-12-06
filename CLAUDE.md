@@ -28,7 +28,7 @@ Each generation has two steps. XSLT writes the FO to `preview-<n>.fo` next to th
 
 Generations queue in the client, not in the server's stdin, and only one is sent at a time. That is what makes the rest possible: a newer request for a workspace replaces its older one that hasn't started yet, and a timeout, a Cancel or an out-of-memory reply kills the server and starts a new one. The timeout and heap size are app settings (`src/main/generationSettings.ts`) and apply without an app restart.
 
-The PDF always goes to a single `output.pdf` in Electron's `userData` folder, shared by all workspaces. The renderer shows it in an iframe through a `file://` URL with a timestamp to defeat caching, which is why `webSecurity` is off.
+Each generation writes a new `preview-<n>.pdf` under `userData/pdf-output/<pid>/<workspace hash>/` (`src/main/pdfOutput.ts`), so a workspace never overwrites a PDF that another one is showing. The renderer shows it with pdf.js (`PdfJsViewer.tsx`), which gets the bytes through the `read-preview-pdf` IPC, not from a `file://` URL. A regeneration loads into the same viewer and keeps the zoom and scroll position. Links in the PDF open in the default browser: the main process refuses every other new window and navigation, so the window only ever shows the app. `webSecurity` is still off, which the iframe needed. Nothing renders from `file://` anymore (the preview's `file://` URL is only a `data-src` for the tests), so it can probably be turned on.
 
 Users can point the app at their own FOP install. It still runs with the bundled JRE and `FopServer`, so `FopServer.java` has to work with older FOP versions (hence the reflection fallbacks). The choice takes effect after an app restart.
 

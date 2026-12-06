@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 // Must come before pdf_viewer.mjs, which reads the global pdfjsLib that it sets
 import { pdfjs } from '../pdfjsSetup';
-import { EventBus, PDFLinkService, PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs';
+import { EventBus, LinkTarget, PDFLinkService, PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs';
 import 'pdfjs-dist/web/pdf_viewer.css';
 
 // Renders a preview PDF with pdf.js. A new pdfPath (a regeneration) replaces the document in the same
@@ -37,7 +37,13 @@ export const PdfJsViewer = ({ pdfPath, label, pdfUrl }: PdfJsViewerProps) => {
   useEffect(() => {
     const container = containerRef.current!;
     const eventBus = new EventBus();
-    const linkService = new PDFLinkService({ eventBus });
+    // Without a target, a link in the PDF (fo:basic-link external-destination) would navigate the app
+    // window itself. As a new window, the main process opens it in the default browser instead.
+    const linkService = new PDFLinkService({
+      eventBus,
+      externalLinkTarget: LinkTarget.BLANK,
+      externalLinkRel: 'noopener noreferrer nofollow',
+    });
     const viewer = new PDFViewer({ container, viewer: viewerElementRef.current!, eventBus, linkService });
     linkService.setViewer(viewer);
     eventBus.on('scalechanging', (e: { scale: number }) => setScale(e.scale));

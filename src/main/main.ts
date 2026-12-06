@@ -74,6 +74,8 @@ ipcMain.on('app-close-response', (_event, canClose: boolean) => {
   if (canClose) forceCloseWindow();
 });
 
+const isExternalLink = (url: string) => /^(https?|mailto):/i.test(url);
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1400,
@@ -96,6 +98,20 @@ function createWindow() {
   } else {
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
   }
+
+  // The window only ever shows the app. Web and mail links (from the PDF preview) open in the
+  // default browser or mail program; any other new window or navigation is refused, so no other page
+  // can run with the preload's electronAPI.
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isExternalLink(url)) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    const current = mainWindow?.webContents.getURL() ?? '';
+    if (url.split('#')[0] === current.split('#')[0]) return; // The same page, e.g. a reload in development
+    event.preventDefault();
+    if (isExternalLink(url)) void shell.openExternal(url);
+  });
 
   // Log any errors
   mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription) => {
