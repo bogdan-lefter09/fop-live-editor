@@ -9,6 +9,9 @@ interface ToolbarProps {
   onSelectXslFile: (file: string) => void;
   onToggleAutoGenerate: (enabled: boolean) => void;
   onGeneratePDF: () => void;
+  // A generation for this workspace is running or waiting; shows Cancel
+  isGenerating: boolean;
+  onCancelGeneration: () => void;
   // Whether the preview shows a PDF that can be saved or opened
   hasPdf: boolean;
   onSavePdf: () => void;
@@ -24,6 +27,8 @@ export const Toolbar = ({
   onSelectXslFile,
   onToggleAutoGenerate,
   onGeneratePDF,
+  isGenerating,
+  onCancelGeneration,
   hasPdf,
   onSavePdf,
   onOpenPdf,
@@ -97,6 +102,20 @@ export const Toolbar = ({
       >
         Generate PDF
       </button>
+
+      {isGenerating && (
+        <div className="toolbar-group generation-status">
+          <span className="generation-spinner" aria-hidden="true" />
+          <span>Generating...</span>
+          <button
+            className="btn btn-secondary"
+            onClick={onCancelGeneration}
+            title="Stop this generation (restarts the FOP server)"
+          >
+            Cancel
+          </button>
+        </div>
+      )}
 
       <div className="toolbar-group">
         <button

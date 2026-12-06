@@ -149,6 +149,8 @@ describe('SettingsDialog', () => {
       getFopSettings: async () => ({ useBundled: true, customFopPath: null }),
       getJreSettings: async () => ({ useBundled: true, customJrePath: null }),
       getSkipDeleteConfirm: async () => false,
+      getGenerationSettings: async () => ({ timeoutSeconds: 60, heapMb: 512 }),
+      saveGenerationSettings: async (s: any) => s,
       saveFopSettings: async () => ({ success: true }),
       saveJreSettings: async () => ({ success: true }),
       setSkipDeleteConfirm: async () => undefined,
@@ -185,6 +187,20 @@ describe('SettingsDialog', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(m.setSkipDeleteConfirm).toHaveBeenCalledWith(true);
+    expect(window.confirm).not.toHaveBeenCalled();
+  });
+
+  it('loads the generation timeout and memory limit, and saves them without asking to restart', async () => {
+    const m = api({ getGenerationSettings: async () => ({ timeoutSeconds: 90, heapMb: 1024 }) });
+    const onClose = vi.fn();
+    render(<SettingsDialog isOpen onClose={onClose} beforeRestart={async () => true} />);
+    const timeout = await screen.findByDisplayValue('90');
+    expect(screen.getByLabelText('Maximum memory (MB)')).toHaveValue(1024);
+    await userEvent.clear(timeout);
+    await userEvent.type(timeout, '30');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(m.saveGenerationSettings).toHaveBeenCalledWith({ timeoutSeconds: 30, heapMb: 1024 });
     expect(window.confirm).not.toHaveBeenCalled();
   });
 
