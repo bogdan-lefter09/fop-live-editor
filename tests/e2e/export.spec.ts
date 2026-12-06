@@ -26,7 +26,7 @@ test.describe('getting the PDF out (needs real FOP)', () => {
     await l.page.locator('select:visible').nth(0).selectOption({ label: 'invoice.xml' });
     await l.page.locator('select:visible').nth(1).selectOption({ label: 'invoice.xsl' });
     await l.page.getByRole('button', { name: 'Generate PDF' }).click();
-    await expect(l.page.locator('iframe[title="PDF Preview - ws"]')).toBeVisible({ timeout: 60_000 });
+    await expect(l.page.locator('[aria-label="PDF Preview - ws"]')).toBeVisible({ timeout: 60_000 });
   }
 
   const isPdf = (file: string) => fs.readFileSync(file).subarray(0, 4).toString() === '%PDF';
@@ -59,6 +59,35 @@ test.describe('getting the PDF out (needs real FOP)', () => {
     await l.close();
   });
 
+  test('Save FO As writes the FO the stylesheet generated, from the toolbar and the menu', async () => {
+    const parent = tmpDir('fop-e2e-parent-');
+    const l = await launchApp({ withFop: true });
+    await createWorkspaceViaUi(l, parent, 'ws');
+    const ws = path.join(parent, 'ws');
+
+    const saveButton = l.page.getByRole('button', { name: 'Save FO As...' });
+    await expect(saveButton).toBeDisabled();
+    await generate(l);
+    await expect(saveButton).toBeEnabled();
+
+    const outDir = tmpDir('fop-e2e-export-');
+    const saved = path.join(outDir, 'invoice.fo');
+    await stubSaveDialog(l, saved);
+    await saveButton.click();
+    await expect(l.page.getByText(`Saved FO to ${saved}`)).toBeVisible();
+    const fo = fs.readFileSync(saved, 'utf8');
+    expect(fo.startsWith('<?xml')).toBe(true);
+    expect(fo).toContain('<fo:root');
+    expect((await saveDialogCalls(l))[0].defaultPath).toBe(path.join(ws, 'invoice.fo'));
+
+    // From the File menu; the folder used last time is remembered (shared with Save PDF As)
+    await stubSaveDialog(l, null);
+    await l.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('menu-save-fo'));
+    await expect.poll(async () => (await saveDialogCalls(l)).length).toBe(2);
+    expect((await saveDialogCalls(l))[1].defaultPath).toBe(path.join(outDir, 'invoice.fo'));
+    await l.close();
+  });
+
   test('Open in Viewer opens a copy of the PDF, not the preview file', async () => {
     const parent = tmpDir('fop-e2e-parent-');
     const l = await launchApp({ withFop: true });
@@ -74,7 +103,7 @@ test.describe('getting the PDF out (needs real FOP)', () => {
     await expect.poll(() => l.app.evaluate(() => (globalThis as any).openedPaths.length)).toBe(1);
 
     const opened: string = await l.app.evaluate(() => (globalThis as any).openedPaths[0]);
-    const src = await l.page.locator('iframe[title="PDF Preview - ws"]').getAttribute('src');
+    const src = await l.page.locator('[aria-label="PDF Preview - ws"]').getAttribute('data-src');
     const preview = decodeURI(src!.replace('file:///', '').split('?')[0]);
     expect(path.basename(opened)).toBe('invoice.pdf');
     expect(path.resolve(opened)).not.toBe(path.resolve(preview));
@@ -83,7 +112,7 @@ test.describe('getting the PDF out (needs real FOP)', () => {
     // Regenerating replaces the preview but leaves the copy the viewer has open
     await l.page.getByRole('button', { name: 'Generate PDF' }).click();
     await expect.poll(async () => {
-      const s = await l.page.locator('iframe[title="PDF Preview - ws"]').getAttribute('src');
+      const s = await l.page.locator('[aria-label="PDF Preview - ws"]').getAttribute('data-src');
       return decodeURI(s!.replace('file:///', '').split('?')[0]);
     }, { timeout: 60_000 }).not.toBe(preview);
     expect(fs.existsSync(opened)).toBe(true);
