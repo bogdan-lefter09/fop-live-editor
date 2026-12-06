@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { OUTPUT_FOLDER } from './pdfOutput';
 
-// Getting a generated preview PDF out of the app: Save PDF As, and Open in default PDF viewer.
+// Getting a generated preview out of the app: Save PDF As, Save FO As, and Open in default PDF viewer.
 
 /** Folder, inside this instance's preview folder, for copies handed to the system PDF viewer. */
 const VIEWER_FOLDER = 'open';
@@ -12,27 +12,32 @@ const SAVE_FOLDER = 'save';
 const normalize = (p: string) => path.resolve(p).replace(/[\\/]+$/, '').toLowerCase();
 
 /**
- * File name offered in the save dialog: the XML file's name with a .pdf extension.
+ * File name offered in the save dialog: the XML file's name with the given extension (.pdf by default).
  * Accepts workspace-relative (`xml/sub/invoice.xml`) or absolute paths.
  */
-export function suggestedPdfName(xmlPath: string): string {
+export function suggestedPdfName(xmlPath: string, extension = '.pdf'): string {
   const base = xmlPath.split(/[\\/]/).pop() || '';
   const stem = base.replace(/\.[^.]*$/, '');
-  return `${stem || 'output'}.pdf`;
+  return `${stem || 'output'}${extension}`;
 }
 
 /**
  * Whether filePath is a preview PDF this app instance generated. The renderer passes the path, so the
  * main process only copies files from its own preview folder, never arbitrary files.
  */
-export function isPreviewPdf(userDataPath: string, filePath: string, pid: number = process.pid): boolean {
-  if (!filePath || path.extname(filePath).toLowerCase() !== '.pdf') return false;
+export function isPreviewPdf(userDataPath: string, filePath: string, pid: number = process.pid, extension = '.pdf'): boolean {
+  if (!filePath || path.extname(filePath).toLowerCase() !== extension) return false;
   const root = normalize(path.join(userDataPath, OUTPUT_FOLDER, String(pid)));
   const target = normalize(filePath);
   return target.startsWith(root + path.sep) && fs.existsSync(filePath);
 }
 
-/** Copies a preview PDF to dest. Throws a readable error if dest can't be written (e.g. open in another viewer). */
+/** Whether filePath is a generated FO file in this app instance's preview folder (see isPreviewPdf) */
+export function isPreviewFo(userDataPath: string, filePath: string, pid: number = process.pid): boolean {
+  return isPreviewPdf(userDataPath, filePath, pid, '.fo');
+}
+
+/** Copies a preview PDF (or FO file) to dest. Throws a readable error if dest can't be written (e.g. open in another viewer). */
 export function exportPdf(source: string, dest: string): void {
   if (normalize(source) === normalize(dest)) return;
   try {

@@ -43,9 +43,9 @@ test.describe('workspace FOP configuration (needs real FOP)', () => {
   </renderers>
 </fop>`;
 
-  const preview = (l: Launched) => l.page.locator('iframe[title="PDF Preview - ws"]');
+  const preview = (l: Launched) => l.page.locator('[aria-label="PDF Preview - ws"]');
   const previewFile = async (l: Launched) => {
-    const src = await preview(l).getAttribute('src');
+    const src = await preview(l).getAttribute('data-src');
     return decodeURI(src!.replace('file:///', '').split('?')[0]);
   };
   // The registered TrueType font is embedded; FOP's fallback (Helvetica) is not

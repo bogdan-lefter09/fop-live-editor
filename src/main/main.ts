@@ -1,13 +1,14 @@
 import { app, BrowserWindow, ipcMain, dialog, Menu, shell, SaveDialogOptions } from 'electron';
 import path from 'path';
 import fs from 'fs';
-import { spawn, ChildProcess } from 'child_process';
 import { autoUpdater } from 'electron-updater';
 import chokidar from 'chokidar';
 import Store from 'electron-store';
 import * as ops from './workspaceOps';
 import * as pdfOutput from './pdfOutput';
 import * as pdfExport from './pdfExport';
+import { FopServerClient, GenerateOutcome } from './fopServer';
+import * as generationSettings from './generationSettings';
 
 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
 
@@ -18,10 +19,6 @@ if (process.env.FOP_EDITOR_USER_DATA) {
 }
 
 let mainWindow: BrowserWindow | null = null;
-let fopServerProcess: ChildProcess | null = null;
-let fopServerReady = false;
-let pendingRequests: Map<number, PendingRequest> = new Map();
-let requestIdCounter = 0;
 
 // Global settings store
 const store = new Store({
@@ -39,18 +36,14 @@ const store = new Store({
     jreConfig: {
       useBundled: true,
       customJrePath: null
-    }
+    },
+    // Timeout per generation and the FOP server's heap (see generationSettings.ts)
+    generation: generationSettings.DEFAULTS
   }
 });
 
 // Track file watchers per workspace
 const workspaceWatchers: Map<string, { watcher: chokidar.FSWatcher, configWatcher?: chokidar.FSWatcher, debounceTimer: NodeJS.Timeout | null }> = new Map();
-
-interface PendingRequest {
-  resolve: (value: any) => void;
-  reject: (reason?: any) => void;
-  requestId: number;
-}
 
 // Window close handshake with the renderer (see the 'close' handler in createWindow)
 const CLOSE_ACK_TIMEOUT_MS = 5000;
@@ -81,6 +74,8 @@ ipcMain.on('app-close-response', (_event, canClose: boolean) => {
   if (canClose) forceCloseWindow();
 });
 
+const isExternalLink = (url: string) => /^(https?|mailto):/i.test(url);
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1400,
@@ -103,6 +98,20 @@ function createWindow() {
   } else {
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
   }
+
+  // The window only ever shows the app. Web and mail links (from the PDF preview) open in the
+  // default browser or mail program; any other new window or navigation is refused, so no other page
+  // can run with the preload's electronAPI.
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isExternalLink(url)) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    const current = mainWindow?.webContents.getURL() ?? '';
+    if (url.split('#')[0] === current.split('#')[0]) return; // The same page, e.g. a reload in development
+    event.preventDefault();
+    if (isExternalLink(url)) void shell.openExternal(url);
+  });
 
   // Log any errors
   mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription) => {
@@ -166,6 +175,14 @@ function createApplicationMenu() {
           click: () => {
             if (mainWindow) {
               mainWindow.webContents.send('menu-save-pdf');
+            }
+          }
+        },
+        {
+          label: 'Save FO As...',
+          click: () => {
+            if (mainWindow) {
+              mainWindow.webContents.send('menu-save-fo');
             }
           }
         },
@@ -244,7 +261,7 @@ app.whenReady().then(() => {
 
   // Start FOP server on app startup; a missing FOP/JRE must not break the rest of the app
   try {
-    startFopServer();
+    fopServer.start();
   } catch (error) {
     console.error('Failed to start FOP server:', error);
   }
@@ -267,7 +284,7 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
-  stopFopServer(); // Stop FOP server on app quit
+  fopServer.stop(); // Stop FOP server on app quit
   stopAllWatchers(); // Stop all file watchers
   if (process.platform !== 'darwin') {
     app.quit();
@@ -275,7 +292,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
-  stopFopServer();
+  fopServer.stop();
   stopAllWatchers();
 });
 
@@ -302,201 +319,51 @@ function stopAllWatchers() {
   workspaceWatchers.clear();
 }
 
-// FOP Server Management
-function startFopServer() {
-  if (fopServerProcess) {
-    console.log('FOP server already running');
-    return;
-  }
+// FOP Server Management (see fopServer.ts)
+function getGenerationSettings(): generationSettings.GenerationSettings {
+  return generationSettings.normalize(store.get('generation'));
+}
 
+function fopServerLaunch() {
   const paths = getFopPaths();
-  const serverDir = paths.serverDir; // Use the provided server directory
-
-  // Build classpath
-  const libDir = path.join(paths.fopDir, 'lib');
-  const buildDir = path.join(paths.fopDir, 'build');
-
-  const libJars = fs.readdirSync(libDir)
+  const serverDir = paths.serverDir;
+  const jarsIn = (dir: string) => fs.readdirSync(dir)
     .filter(file => file.endsWith('.jar'))
-    .map(file => path.join(libDir, file));
-
-  const buildJars = fs.readdirSync(buildDir)
-    .filter(file => file.endsWith('.jar'))
-    .map(file => path.join(buildDir, file));
-
-  const gsonJar = path.join(serverDir, 'gson-2.10.1.jar');
-
-  const allJars = [...buildJars, ...libJars, gsonJar];
-  const classpath = allJars.join(path.delimiter) + path.delimiter + serverDir;
-
-  const args = [
-    '-Xms128m',
-    '-Xmx512m',
-    '-XX:+UseG1GC',
-    '-XX:MaxGCPauseMillis=50',
-    '-Djavax.xml.accessExternalStylesheet=all',
-    '-Djavax.xml.accessExternalSchema=all',
-    '-Djavax.xml.accessExternalDTD=all',
-    '-Dfop.fontcache=temp',
-    '-cp',
-    classpath,
-    'FopServer'
+    .map(file => path.join(dir, file));
+  const allJars = [
+    ...jarsIn(path.join(paths.fopDir, 'build')),
+    ...jarsIn(path.join(paths.fopDir, 'lib')),
+    path.join(serverDir, 'gson-2.10.1.jar')
   ];
+  const classpath = allJars.join(path.delimiter) + path.delimiter + serverDir;
+  const { heapMb } = getGenerationSettings();
 
-  console.log('Starting FOP server...');
   console.log('Java:', paths.javaExe);
   console.log('Working dir:', serverDir);
-
-  fopServerProcess = spawn(paths.javaExe, args, {
+  return {
+    javaExe: paths.javaExe,
     cwd: serverDir,
-    windowsHide: true,
-  });
-
-  let responseBuffer = '';
-
-  fopServerProcess.stdout?.on('data', (data: Buffer) => {
-    const text = data.toString();
-    responseBuffer += text;
-
-    // Process complete responses (delimited by newlines)
-    const lines = responseBuffer.split('\n');
-    responseBuffer = lines.pop() || ''; // Keep incomplete line in buffer
-
-    for (const line of lines) {
-      if (line.startsWith('RESPONSE:')) {
-        const jsonStr = line.substring(9);
-        try {
-          const response = JSON.parse(jsonStr);
-          handleFopServerResponse(response);
-        } catch (e) {
-          console.error('Failed to parse FOP response:', e);
-        }
-      }
-    }
-  });
-
-  fopServerProcess.stderr?.on('data', (data: Buffer) => {
-    console.error('FOP Server stderr:', data.toString());
-  });
-
-  fopServerProcess.on('close', (code: number) => {
-    console.log(`FOP server exited with code ${code}`);
-    fopServerReady = false;
-    fopServerProcess = null;
-
-    // Reject all pending requests
-    pendingRequests.forEach(req => {
-      req.reject(new Error('FOP server process terminated'));
-    });
-    pendingRequests.clear();
-  });
-
-  fopServerProcess.on('error', (error: Error) => {
-    console.error('FOP server error:', error);
-    fopServerReady = false;
-  });
+    args: [
+      '-Xms128m',
+      `-Xmx${heapMb}m`,
+      '-XX:+UseG1GC',
+      '-XX:MaxGCPauseMillis=50',
+      '-Djavax.xml.accessExternalStylesheet=all',
+      '-Djavax.xml.accessExternalSchema=all',
+      '-Djavax.xml.accessExternalDTD=all',
+      '-Dfop.fontcache=temp',
+      '-cp',
+      classpath,
+      'FopServer'
+    ]
+  };
 }
 
-function stopFopServer() {
-  if (!fopServerProcess) return;
-
-  try {
-    // Send shutdown command
-    sendFopCommand({ action: 'shutdown' });
-
-    // Give it a moment to shut down gracefully
-    setTimeout(() => {
-      if (fopServerProcess && !fopServerProcess.killed) {
-        fopServerProcess.kill();
-      }
-    }, 1000);
-  } catch (e) {
-    console.error('Error stopping FOP server:', e);
-    if (fopServerProcess) {
-      fopServerProcess.kill();
-    }
-  }
-
-  fopServerProcess = null;
-  fopServerReady = false;
-}
-
-function waitForFopServer(timeoutMs = 30000): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (fopServerReady && fopServerProcess) {
-      resolve();
-      return;
-    }
-
-    // If the server process is dead, restart it
-    if (!fopServerProcess) {
-      console.log('FOP server process not running, restarting...');
-      startFopServer();
-    }
-
-    const pollInterval = 250;
-    let elapsed = 0;
-
-    const timer = setInterval(() => {
-      if (fopServerReady && fopServerProcess) {
-        clearInterval(timer);
-        resolve();
-      } else {
-        elapsed += pollInterval;
-        if (elapsed >= timeoutMs) {
-          clearInterval(timer);
-          reject(new Error('FOP server failed to start within ' + (timeoutMs / 1000) + ' seconds'));
-        }
-      }
-    }, pollInterval);
-  });
-}
-
-function sendFopCommand(command: any): Promise<any> {
-  return new Promise((resolve, reject) => {
-    if (!fopServerProcess || !fopServerReady) {
-      if (command.action !== 'ping') {
-        reject(new Error('FOP server not ready'));
-        return;
-      }
-    }
-
-    const requestId = ++requestIdCounter;
-    pendingRequests.set(requestId, { resolve, reject, requestId });
-
-    const commandWithId = { ...command, requestId };
-    const jsonCommand = JSON.stringify(commandWithId) + '\n';
-
-    fopServerProcess?.stdin?.write(jsonCommand);
-  });
-}
-
-function handleFopServerResponse(response: any) {
-  if (response.status === 'ready') {
-    console.log('FOP server ready!');
-    fopServerReady = true;
-    return;
-  }
-
-  const requestId = response.requestId;
-  const pending = pendingRequests.get(requestId);
-
-  if (!pending) {
-    console.warn('Received response for unknown request:', requestId);
-    return;
-  }
-
-  pendingRequests.delete(requestId);
-
-  if (response.status === 'error') {
-    const error = new Error(response.message);
-    // Errors and warnings with their locations (see Diagnostic in FopServer.java)
-    (error as any).diagnostics = response.diagnostics ?? [];
-    pending.reject(error);
-  } else {
-    pending.resolve(response);
-  }
-}
+const fopServer = new FopServerClient({
+  launch: fopServerLaunch,
+  timeoutMs: () => getGenerationSettings().timeoutSeconds * 1000,
+  log: message => console.log(message),
+});
 
 // Helper: Get bundled resource paths
 function getFopPaths() {
@@ -732,19 +599,21 @@ ipcMain.handle('search-workspace', async (_event, workspacePath: string, searchQ
   }
 });
 
-// Generate PDF with FOP Server
+// Generate PDF with FOP Server. Resolves (never throws) with success, or with the error and diagnostics.
+// Cancelled and superseded generations resolve with that flag set.
 ipcMain.handle('generate-pdf', async (_event, workspacePath: string, xmlPath: string, xslPath: string, xslFolder: string) => {
-  try {
-    if (!fopServerReady) {
-      console.log('FOP server not ready yet, waiting...');
-      if (mainWindow) {
-        mainWindow.webContents.send('generation-log', 'FOP server is starting up, please wait...\n');
-      }
-      await waitForFopServer();
-    }
+  const log = (text: string) => mainWindow?.webContents.send('generation-log', text);
+  // Returned rather than thrown: a thrown error reaches the renderer as its message only
+  const failure = (message: string, diagnostics: any[] = [], foPath?: string) => {
+    log(`\n✗ Error: ${message}\n`);
+    return { success: false, error: message, diagnostics, foPath };
+  };
 
+  try {
     // A new file per generation, in a folder per workspace (see pdfOutput.ts)
     const outputPdf = pdfOutput.newOutputPath(pdfOutput.workspaceOutputDir(app.getPath('userData'), workspacePath));
+    // The FO the stylesheet generates, which FOP then renders (see FoWriter in FopServer.java)
+    const foPath = pdfOutput.foPathFor(outputPdf);
 
     // Validate input files exist
     if (!fs.existsSync(xmlPath)) {
@@ -757,75 +626,96 @@ ipcMain.handle('generate-pdf', async (_event, workspacePath: string, xmlPath: st
     // The workspace's fop.xconf (or the file set in its settings), if any
     const configPath = ops.resolveFopConfig(workspacePath);
 
-    // Send initial log
-    if (mainWindow) {
-      mainWindow.webContents.send('generation-log', `Starting FOP generation...\n`);
-      mainWindow.webContents.send('generation-log', `XML: ${xmlPath}\n`);
-      mainWindow.webContents.send('generation-log', `XSL: ${xslPath}\n`);
-      mainWindow.webContents.send('generation-log', `FOP config: ${configPath ?? '(none, FOP defaults)'}\n`);
-      mainWindow.webContents.send('generation-log', `Output: ${outputPdf}\n`);
-      mainWindow.webContents.send('generation-log', `Working dir: ${xslFolder}\n\n`);
+    log(`Starting FOP generation...\n`);
+    log(`XML: ${xmlPath}\n`);
+    log(`XSL: ${xslPath}\n`);
+    log(`FOP config: ${configPath ?? '(none, FOP defaults)'}\n`);
+    log(`Output: ${outputPdf}\n`);
+    log(`Working dir: ${xslFolder}\n\n`);
+    if (!fopServer.isRunning()) {
+      log('FOP server is starting up, please wait...\n');
     }
 
-    // Send generation command to FOP server
-    const response = await sendFopCommand({
+    const outcome: GenerateOutcome = await fopServer.generate(pdfExport.workspaceKey(workspacePath), {
       action: 'generate',
       xmlPath,
       xslPath,
       outputPath: outputPdf,
+      foPath,
       workingDir: xslFolder,
       configPath
     });
 
-    if (response.status === 'success') {
-      const diagnostics = response.diagnostics ?? [];
-      if (mainWindow) {
-        mainWindow.webContents.send('generation-log', `\n✓ ${response.message}\n`);
-        const warnings = diagnostics.filter((d: any) => d.severity === 'warning').length;
-        if (warnings > 0) {
-          mainWindow.webContents.send('generation-log', `⚠ ${warnings} warning${warnings === 1 ? '' : 's'}\n`);
-        }
-      }
-
-      pdfOutput.removeOlderOutputs(outputPdf);
-
-      // Return file path instead of buffer - let renderer stream it
-      return {
-        success: true,
-        outputPath: outputPdf,
-        diagnostics
-      };
-    } else {
-      throw new Error(response.message || 'Unknown error');
+    switch (outcome.kind) {
+      case 'superseded':
+        // The renderer ignores this result, because it made a newer request (and cleared the log for it)
+        return { success: false, superseded: true, error: 'Replaced by a newer generation', diagnostics: [] };
+      case 'cancelled':
+        log('\n✗ Cancelled.\n');
+        return { success: false, cancelled: true, error: 'Cancelled', diagnostics: [] };
+      case 'timeout':
+        return failure(`Generation timed out after ${outcome.seconds} s, so the FOP server was restarted. ` +
+          'A stylesheet that loops without end, or a very large document, can cause this. You can change the timeout in Settings.');
+      case 'outOfMemory':
+        return failure(`FOP ran out of memory (limit ${getGenerationSettings().heapMb} MB), so the FOP server was restarted. ` +
+          'You can raise the memory limit in Settings.');
+      case 'serverFailed':
+        return failure(outcome.message);
     }
-  } catch (error: any) {
-    if (mainWindow) {
-      mainWindow.webContents.send('generation-log', `\n✗ Error: ${error.message}\n`);
+
+    const response = outcome.response;
+    const diagnostics = response.diagnostics ?? [];
+    if (response.status !== 'success') {
+      // The FO is only there if the stylesheet ran to the end; then it shows what FOP didn't like
+      return failure(response.message || 'Unknown error', diagnostics, response.foPath ? foPath : undefined);
     }
-    // Returned rather than thrown: a thrown error reaches the renderer as its message only
+
+    log(`\n✓ ${response.message}\n`);
+    const warnings = diagnostics.filter((d: any) => d.severity === 'warning').length;
+    if (warnings > 0) {
+      log(`⚠ ${warnings} warning${warnings === 1 ? '' : 's'}\n`);
+    }
+
+    pdfOutput.removeOlderOutputs(outputPdf);
+
+    // Return file path instead of buffer - let renderer stream it
     return {
-      success: false,
-      error: error.message as string,
-      diagnostics: error.diagnostics ?? []
+      success: true,
+      outputPath: outputPdf,
+      foPath,
+      diagnostics
     };
+  } catch (error: any) {
+    return failure(error.message);
   }
 });
 
-// Save a generated preview PDF to a location the user picks. Resolves to null if the dialog was cancelled.
-ipcMain.handle('save-pdf-as', async (_event, workspacePath: string, pdfPath: string, xmlFile: string) => {
+// Cancels the workspace's running or waiting generation. Resolves to whether there was one.
+ipcMain.handle('cancel-generation', async (_event, workspacePath: string) => {
+  return fopServer.cancel(pdfExport.workspaceKey(workspacePath));
+});
+
+// Save a generated preview PDF, or the FO it was rendered from, to a location the user picks.
+// Resolves to null if the dialog was cancelled. Only files in this instance's preview folder are accepted.
+async function savePreviewAs(kind: 'pdf' | 'fo', workspacePath: string, previewPath: string, xmlFile: string) {
   const userData = app.getPath('userData');
-  if (!pdfExport.isPreviewPdf(userData, pdfPath)) {
-    throw new Error('The preview PDF no longer exists. Generate the PDF again.');
+  const isPreview = kind === 'pdf' ? pdfExport.isPreviewPdf(userData, previewPath) : pdfExport.isPreviewFo(userData, previewPath);
+  if (!isPreview) {
+    throw new Error(kind === 'pdf'
+      ? 'The preview PDF no longer exists. Generate the PDF again.'
+      : 'The generated FO no longer exists. Generate the PDF again.');
   }
 
   const lastFolders = store.get('pdfExportFolders', {}) as Record<string, string>;
   const options: SaveDialogOptions = {
-    title: 'Save PDF As',
-    defaultPath: path.join(pdfExport.defaultSaveFolder(lastFolders, workspacePath), pdfExport.suggestedPdfName(xmlFile)),
-    filters: [{ name: 'PDF files', extensions: ['pdf'] }],
+    title: kind === 'pdf' ? 'Save PDF As' : 'Save FO As',
+    defaultPath: path.join(pdfExport.defaultSaveFolder(lastFolders, workspacePath), pdfExport.suggestedPdfName(xmlFile, `.${kind}`)),
+    filters: kind === 'pdf'
+      ? [{ name: 'PDF files', extensions: ['pdf'] }]
+      : [{ name: 'XSL-FO files', extensions: ['fo'] }, { name: 'XML files', extensions: ['xml'] }],
   };
   // A regeneration while the dialog is open deletes the preview, so save from a snapshot of it
-  const snapshot = pdfExport.snapshotForSave(userData, pdfPath);
+  const snapshot = pdfExport.snapshotForSave(userData, previewPath);
   try {
     const result = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options);
     if (result.canceled || !result.filePath) return null;
@@ -836,7 +726,21 @@ ipcMain.handle('save-pdf-as', async (_event, workspacePath: string, pdfPath: str
   } finally {
     pdfExport.discardSnapshot(snapshot);
   }
+}
+
+ipcMain.handle('save-pdf-as', (_event, workspacePath: string, pdfPath: string, xmlFile: string) =>
+  savePreviewAs('pdf', workspacePath, pdfPath, xmlFile));
+
+// The bytes of a preview PDF, for the renderer's pdf.js viewer. Only files in this instance's preview folder.
+ipcMain.handle('read-preview-pdf', async (_event, pdfPath: string) => {
+  if (!pdfExport.isPreviewPdf(app.getPath('userData'), pdfPath)) {
+    throw new Error('The preview PDF no longer exists. Generate the PDF again.');
+  }
+  return fs.promises.readFile(pdfPath);
 });
+
+ipcMain.handle('save-fo-as', (_event, workspacePath: string, foPath: string, xmlFile: string) =>
+  savePreviewAs('fo', workspacePath, foPath, xmlFile));
 
 // Open a generated preview PDF in the system's PDF viewer. The viewer gets a copy, so regenerating
 // (which deletes older previews) never touches the file it has open.
@@ -1031,6 +935,20 @@ ipcMain.handle('set-skip-delete-confirm', async (_event, value: boolean) => {
 });
 
 // FOP Settings handlers
+ipcMain.handle('get-generation-settings', async () => getGenerationSettings());
+
+// Takes effect without an app restart: the timeout on the next generation, the heap size by restarting the
+// FOP server once it isn't generating
+ipcMain.handle('save-generation-settings', async (_event, settings: generationSettings.GenerationSettings) => {
+  const previous = getGenerationSettings();
+  const next = generationSettings.normalize(settings);
+  store.set('generation', next);
+  if (next.heapMb !== previous.heapMb) {
+    fopServer.restartWhenFree();
+  }
+  return next;
+});
+
 ipcMain.handle('get-fop-settings', async () => {
   const fopConfig = store.get('fopConfig') as any;
   return {
@@ -1127,7 +1045,7 @@ ipcMain.handle('restart-app', async () => {
     allowWindowClose = true;
     
     // Stop FOP server and cleanup
-    stopFopServer();
+    fopServer.stop();
     stopAllWatchers();
     
     // In development mode, just quit and let the dev server restart
