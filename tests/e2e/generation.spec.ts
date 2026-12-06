@@ -171,3 +171,64 @@ test.describe('the preview keeps its view across regenerations (needs real FOP)'
     await l.close();
   });
 });
+
+test.describe('links in the preview (needs real FOP)', () => {
+  test.skip(!hasFop, 'Set FOP_DIR, GSON_JAR and FOP_JAVA_HOME/JAVA_HOME to run');
+
+  const LINK = `<?xml version="1.0"?>
+<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:fo="http://www.w3.org/1999/XSL/Format">
+  <xsl:template match="/">
+    <fo:root>
+      <fo:layout-master-set>
+        <fo:simple-page-master master-name="A4" page-width="210mm" page-height="297mm" margin="20mm"><fo:region-body/></fo:simple-page-master>
+      </fo:layout-master-set>
+      <fo:page-sequence master-reference="A4">
+        <fo:flow flow-name="xsl-region-body">
+          <fo:block font-size="30pt"><fo:basic-link external-destination="url('https://example.com/')">A web link</fo:basic-link></fo:block>
+        </fo:flow>
+      </fo:page-sequence>
+    </fo:root>
+  </xsl:template>
+</xsl:stylesheet>
+`;
+
+  test('a web link opens in the default browser, and the app stays where it is', async () => {
+    const parent = tmpDir('fop-e2e-parent-');
+    const l = await launchApp({ withFop: true });
+    await l.app.evaluate(({ shell }) => {
+      (globalThis as any).openedExternally = [];
+      shell.openExternal = (async (url: string) => { (globalThis as any).openedExternally.push(url); }) as any;
+    });
+    await createWorkspaceViaUi(l, parent, 'ws');
+    const ws = path.join(parent, 'ws');
+    await l.page.getByLabel('Auto-generate').uncheck();
+    fs.writeFileSync(path.join(ws, 'xml', 'link.xml'), '<doc/>');
+    fs.writeFileSync(path.join(ws, 'xsl', 'link.xsl'), LINK);
+    for (const folder of ['xml', 'xsl']) {
+      await l.page.locator('.file-tree-item.folder', { hasText: folder }).first().click({ button: 'right' });
+      await l.page.locator('.context-menu-item', { hasText: 'Refresh' }).click();
+    }
+    await expect(explorerItem(l.page, 'link.xsl')).toBeVisible();
+    await l.page.locator('select:visible').nth(0).selectOption({ label: 'link.xml' });
+    await l.page.locator('select:visible').nth(1).selectOption({ label: 'link.xsl' });
+    await l.page.getByRole('button', { name: 'Generate PDF' }).click();
+    const viewer = l.page.locator('[aria-label="PDF Preview - ws"]');
+    await expect(viewer).toHaveAttribute('data-shown', 'true', { timeout: 60_000 });
+
+    const appUrl = l.page.url();
+    const link = viewer.locator('.annotationLayer a[href="https://example.com/"]');
+    await expect(link).toHaveAttribute('target', '_blank');
+    await link.click();
+    await expect.poll(() => l.app.evaluate(() => (globalThis as any).openedExternally)).toEqual(['https://example.com/']);
+    expect(l.page.url()).toBe(appUrl);
+    expect(l.app.windows()).toHaveLength(1);
+
+    // A navigation started by the page itself is refused too
+    await l.page.evaluate(() => { window.location.href = 'https://example.org/'; });
+    await expect.poll(() => l.app.evaluate(() => (globalThis as any).openedExternally)).toEqual(['https://example.com/', 'https://example.org/']);
+    expect(l.page.url()).toBe(appUrl);
+    // Still the app (read directly: Playwright's locators wait for the cancelled navigation to finish)
+    expect(await l.page.evaluate(() => document.querySelector('[aria-label="PDF Preview - ws"]') !== null)).toBe(true);
+    await l.close();
+  });
+});
