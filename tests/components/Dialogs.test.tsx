@@ -204,6 +204,17 @@ describe('SettingsDialog', () => {
     expect(window.confirm).not.toHaveBeenCalled();
   });
 
+  it('does not save an empty timeout or memory limit, which would mean the minimum', async () => {
+    const m = api();
+    const onClose = vi.fn();
+    render(<SettingsDialog isOpen onClose={onClose} beforeRestart={async () => true} />);
+    await userEvent.clear(await screen.findByDisplayValue('60'));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Enter a whole number for the timeout and the maximum memory')).toBeInTheDocument();
+    expect(m.saveGenerationSettings).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it('requires a directory when switching to a custom JRE', async () => {
     const m = api();
     const onClose = vi.fn();

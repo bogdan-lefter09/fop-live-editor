@@ -17,6 +17,9 @@ import com.google.gson.*;
  */
 public class FopServer {
     private static final Gson gson = new Gson();
+    // The request being processed, so that an error escaping processCommand still answers it.
+    // The app ignores a reply with another id and would wait for the timeout.
+    private static int currentRequestId = 0;
     // FOP resolves relative URIs in the FO (fo:external-graphic, fonts, ...) against the factory's
     // base URI, and in FOP 2.x that is fixed when the factory is created. The FOP configuration file
     // (fop.xconf) is also read when the factory is created. So we keep one factory per base directory
@@ -44,7 +47,7 @@ public class FopServer {
                     processCommand(line);
                 } catch (Throwable t) {
                     // Throwable, not Exception: an Error escaping here would end the server
-                    sendError("Command processing error: " + t, getStackTrace(t), 0);
+                    sendError("Command processing error: " + t, getStackTrace(t), currentRequestId);
                 }
             }
         } catch (Exception e) {
@@ -269,7 +272,9 @@ public class FopServer {
     
     private static void processCommand(String jsonCommand) {
         try {
+            currentRequestId = 0;
             Command cmd = gson.fromJson(jsonCommand, Command.class);
+            currentRequestId = cmd.requestId;
             
             if ("generate".equals(cmd.action)) {
                 generatePdf(cmd);
@@ -473,6 +478,15 @@ public class FopServer {
             Response response = new Response("error", "PDF generation ran out of memory.", null);
             response.outOfMemory = true;
             response.requestId = cmd.requestId;
+            sendResponse(response);
+        } catch (Throwable t) {
+            // Any other Error, such as a NoSuchMethodError or LinkageError from an older FOP the user chose,
+            // or an InternalError from AWT. Report it like an exception; the server keeps running.
+            diagnostics.addException(t);
+            Response response = new Response("error", "PDF generation failed: " + t, null);
+            response.stackTrace = getStackTrace(t);
+            response.requestId = cmd.requestId;
+            response.diagnostics = diagnostics.finish();
             sendResponse(response);
         } finally {
             // The factory is shared; don't keep this request's listener on it
@@ -727,7 +741,7 @@ public class FopServer {
         }
 
         /** From an exception the listeners didn't see */
-        void addException(Exception e) {
+        void addException(Throwable e) {
             TransformerException te = findCause(e, TransformerException.class);
             if (te != null && (te.getLocator() != null || findCause(te, org.xml.sax.SAXParseException.class) != null)) {
                 addTransformerException("error", te, null);
