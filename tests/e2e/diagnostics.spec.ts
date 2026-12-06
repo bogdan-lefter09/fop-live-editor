@@ -105,6 +105,28 @@ test.describe('errors and warnings at their file and line (needs real FOP)', () 
     await l.close();
   });
 
+  test('opens an FOP error in the generated FO, read-only, at its line', async () => {
+    const { l, ws } = await setUp();
+    fs.writeFileSync(path.join(ws, 'xsl', 'doc.xsl'), stylesheet('<fo:block>ok</fo:block><fo:block><fo:bogus/></fo:block>'));
+    await generate(l);
+    await expect(l.page.locator('.pdf-placeholder', { hasText: 'PDF Generation Failed' })).toBeVisible({ timeout: 60_000 });
+
+    const problem = problems(l).getByRole('button', { name: /generated FO:\d+/ });
+    await expect(problem).toContainText('fo:bogus');
+    await problem.click();
+    await expect(l.page.locator('.inner-tab.active .tab-name')).toHaveText('Generated FO');
+
+    const lineNumber = await l.page.evaluate(() => (window as any).monaco.editor.getEditors()[0].getPosition().lineNumber);
+    const lineText = await l.page.evaluate(n => (window as any).monaco.editor.getEditors()[0].getModel().getLineContent(n), lineNumber);
+    expect(lineText).toContain('<fo:bogus');
+    await expect.poll(() => markers(l)).toContainEqual({ line: lineNumber, severity: 8 });
+    expect(await l.page.evaluate(() => (window as any).monaco.editor.getEditors()[0].getOption((window as any).monaco.editor.EditorOption.readOnly))).toBe(true);
+
+    // The FO that FOP failed on can still be saved
+    await expect(l.page.getByRole('button', { name: 'Save FO As...' })).toBeEnabled();
+    await l.close();
+  });
+
   test('shows FOP warnings while still showing the PDF', async () => {
     const { l, ws } = await setUp();
     fs.writeFileSync(path.join(ws, 'xsl', 'doc.xsl'), WARNING);

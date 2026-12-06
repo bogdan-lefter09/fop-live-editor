@@ -24,6 +24,10 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({ isOpen, onClose, before
 
   const [skipDeleteConfirm, setSkipDeleteConfirmState] = useState(false);
 
+  // Kept as text while editing; main clamps the saved values to their range
+  const [timeoutSeconds, setTimeoutSeconds] = useState('60');
+  const [heapMb, setHeapMb] = useState('512');
+
   const [initialFop, setInitialFop] = useState<PathSettings>({ useBundled: true, customPath: null });
   const [initialJre, setInitialJre] = useState<PathSettings>({ useBundled: true, customPath: null });
 
@@ -37,10 +41,11 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({ isOpen, onClose, before
 
   const loadSettings = async () => {
     try {
-      const [fop, jre, skipConfirm] = await Promise.all([
+      const [fop, jre, skipConfirm, generation] = await Promise.all([
         window.electronAPI.getFopSettings(),
         window.electronAPI.getJreSettings(),
         window.electronAPI.getSkipDeleteConfirm(),
+        window.electronAPI.getGenerationSettings(),
       ]);
 
       const fopState = { useBundled: fop.useBundled, customPath: fop.customFopPath };
@@ -57,6 +62,8 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({ isOpen, onClose, before
       setInitialJre(jreState);
 
       setSkipDeleteConfirmState(skipConfirm);
+      setTimeoutSeconds(String(generation.timeoutSeconds));
+      setHeapMb(String(generation.heapMb));
     } catch (error) {
       console.error('Failed to load settings:', error);
     }
@@ -128,6 +135,7 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({ isOpen, onClose, before
         window.electronAPI.saveFopSettings(finalFop),
         window.electronAPI.saveJreSettings(finalJre),
         window.electronAPI.setSkipDeleteConfirm(skipDeleteConfirm),
+        window.electronAPI.saveGenerationSettings({ timeoutSeconds: Number(timeoutSeconds), heapMb: Number(heapMb) }),
       ]);
 
       const fopChanged = initialFop.useBundled !== fopSettings.useBundled || (initialFop.customPath || '') !== fopSelectedPath;
@@ -228,6 +236,36 @@ const SettingsDialog: React.FC<SettingsDialogProps> = ({ isOpen, onClose, before
               </div>
             )}
             {jreError && <div className="validation-error">{jreError}</div>}
+          </section>
+
+          <section className="settings-section">
+            <h3>PDF Generation</h3>
+            <label className="settings-number-option">
+              Timeout (seconds)
+              <input
+                type="number"
+                min={5}
+                max={3600}
+                value={timeoutSeconds}
+                onChange={(e) => setTimeoutSeconds(e.target.value)}
+                disabled={isLoading}
+              />
+            </label>
+            <label className="settings-number-option">
+              Maximum memory (MB)
+              <input
+                type="number"
+                min={128}
+                max={16384}
+                step={128}
+                value={heapMb}
+                onChange={(e) => setHeapMb(e.target.value)}
+                disabled={isLoading}
+              />
+            </label>
+            <div className="settings-hint">
+              A generation that runs longer than the timeout is stopped. Changing the memory limit restarts the FOP server, without restarting the app.
+            </div>
           </section>
 
           <section className="settings-section">

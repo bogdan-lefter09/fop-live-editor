@@ -59,6 +59,35 @@ test.describe('getting the PDF out (needs real FOP)', () => {
     await l.close();
   });
 
+  test('Save FO As writes the FO the stylesheet generated, from the toolbar and the menu', async () => {
+    const parent = tmpDir('fop-e2e-parent-');
+    const l = await launchApp({ withFop: true });
+    await createWorkspaceViaUi(l, parent, 'ws');
+    const ws = path.join(parent, 'ws');
+
+    const saveButton = l.page.getByRole('button', { name: 'Save FO As...' });
+    await expect(saveButton).toBeDisabled();
+    await generate(l);
+    await expect(saveButton).toBeEnabled();
+
+    const outDir = tmpDir('fop-e2e-export-');
+    const saved = path.join(outDir, 'invoice.fo');
+    await stubSaveDialog(l, saved);
+    await saveButton.click();
+    await expect(l.page.getByText(`Saved FO to ${saved}`)).toBeVisible();
+    const fo = fs.readFileSync(saved, 'utf8');
+    expect(fo.startsWith('<?xml')).toBe(true);
+    expect(fo).toContain('<fo:root');
+    expect((await saveDialogCalls(l))[0].defaultPath).toBe(path.join(ws, 'invoice.fo'));
+
+    // From the File menu; the folder used last time is remembered (shared with Save PDF As)
+    await stubSaveDialog(l, null);
+    await l.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('menu-save-fo'));
+    await expect.poll(async () => (await saveDialogCalls(l)).length).toBe(2);
+    expect((await saveDialogCalls(l))[1].defaultPath).toBe(path.join(outDir, 'invoice.fo'));
+    await l.close();
+  });
+
   test('Open in Viewer opens a copy of the PDF, not the preview file', async () => {
     const parent = tmpDir('fop-e2e-parent-');
     const l = await launchApp({ withFop: true });
