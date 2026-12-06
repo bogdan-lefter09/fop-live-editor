@@ -9,9 +9,15 @@ interface ToolbarProps {
   onSelectXslFile: (file: string) => void;
   onToggleAutoGenerate: (enabled: boolean) => void;
   onGeneratePDF: () => void;
+  // A generation for this workspace is running or waiting; shows Cancel
+  isGenerating: boolean;
+  onCancelGeneration: () => void;
   // Whether the preview shows a PDF that can be saved or opened
   hasPdf: boolean;
   onSavePdf: () => void;
+  // Whether the latest generation left an FO file that can be saved (also when FOP then failed)
+  hasFo: boolean;
+  onSaveFo: () => void;
   onOpenPdf: () => void;
 }
 
@@ -24,8 +30,12 @@ export const Toolbar = ({
   onSelectXslFile,
   onToggleAutoGenerate,
   onGeneratePDF,
+  isGenerating,
+  onCancelGeneration,
   hasPdf,
   onSavePdf,
+  hasFo,
+  onSaveFo,
   onOpenPdf,
 }: ToolbarProps) => {
   // Flatten the file tree to get all files with their relative paths
@@ -98,6 +108,20 @@ export const Toolbar = ({
         Generate PDF
       </button>
 
+      {isGenerating && (
+        <div className="toolbar-group generation-status">
+          <span className="generation-spinner" aria-hidden="true" />
+          <span>Generating...</span>
+          <button
+            className="btn btn-secondary"
+            onClick={onCancelGeneration}
+            title="Stop this generation (restarts the FOP server)"
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+
       <div className="toolbar-group">
         <button
           className="btn btn-secondary"
@@ -106,6 +130,14 @@ export const Toolbar = ({
           title="Save the generated PDF (Ctrl+Shift+S)"
         >
           Save PDF As...
+        </button>
+        <button
+          className="btn btn-secondary"
+          onClick={onSaveFo}
+          disabled={!hasFo}
+          title="Save the XSL-FO the stylesheet generated, which FOP rendered"
+        >
+          Save FO As...
         </button>
         <button
           className="btn btn-secondary"

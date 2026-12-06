@@ -20,10 +20,20 @@ export function workspaceRelativePath(file: string | undefined, workspacePath: s
   return file.replace(/\//g, '\\').slice(root.length).replace(/\\/g, '/');
 }
 
-/** "xsl/invoice.xsl:12:5", the absolute path when outside the workspace, or "" without a file */
+/** Whether the diagnostic is located in the FO file a generation produced (in the app's preview folder) */
+export const isInGeneratedFo = (d: Diagnostic): boolean => d.source === 'fo' && !!d.file && /\.fo$/i.test(d.file);
+
+/** Whether clicking the diagnostic can open its file at its line: a workspace file, or the generated FO */
+export const canOpenDiagnostic = (d: Diagnostic, workspacePath: string): boolean =>
+  d.line !== undefined && (isInGeneratedFo(d) || workspaceRelativePath(d.file, workspacePath) !== null);
+
+/**
+ * "xsl/invoice.xsl:12:5", "generated FO:40:7", the absolute path when outside the workspace, or ""
+ * without a file
+ */
 export function formatLocation(d: Diagnostic, workspacePath: string): string {
   if (!d.file) return '';
-  const name = workspaceRelativePath(d.file, workspacePath) ?? d.file;
+  const name = isInGeneratedFo(d) ? 'generated FO' : workspaceRelativePath(d.file, workspacePath) ?? d.file;
   if (d.line === undefined) return name;
   return d.column !== undefined ? `${name}:${d.line}:${d.column}` : `${name}:${d.line}`;
 }

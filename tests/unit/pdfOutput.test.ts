@@ -44,6 +44,12 @@ describe('newOutputPath', () => {
   });
 });
 
+describe('foPathFor', () => {
+  it('puts the FO next to the PDF, with the same name', () => {
+    expect(pdfOutput.foPathFor('C:\\out\\preview-12.pdf')).toBe('C:\\out\\preview-12.fo');
+  });
+});
+
 describe('removeOlderOutputs', () => {
   it('deletes older previews in the same folder and keeps the current and newer ones', () => {
     const dir = path.join(makeTempDir(), 'out');
@@ -59,6 +65,20 @@ describe('removeOlderOutputs', () => {
     expect(fs.existsSync(current)).toBe(true);
     expect(fs.existsSync(newer)).toBe(true);
     expect(fs.existsSync(unrelated)).toBe(true);
+  });
+
+  it('deletes the FO files of older previews too', () => {
+    const dir = path.join(makeTempDir(), 'out');
+    const [older, current] = [1, 2].map(() => pdfOutput.newOutputPath(dir));
+    const files = [older, current].flatMap(pdf => [pdf, pdfOutput.foPathFor(pdf)]);
+    files.forEach(touch);
+
+    pdfOutput.removeOlderOutputs(current);
+
+    expect(fs.existsSync(older)).toBe(false);
+    expect(fs.existsSync(pdfOutput.foPathFor(older))).toBe(false);
+    expect(fs.existsSync(current)).toBe(true);
+    expect(fs.existsSync(pdfOutput.foPathFor(current))).toBe(true);
   });
 
   it('leaves other workspaces\' previews alone', () => {
