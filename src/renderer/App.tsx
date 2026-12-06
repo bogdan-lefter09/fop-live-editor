@@ -15,8 +15,8 @@ import FopSettingsDialog from './components/FopSettingsDialog';
 import SettingsDialog from './components/SettingsDialog';
 import { ChoiceDialog, ChoiceButton } from './components/ChoiceDialog';
 import { useToast } from './context/ToastContext';
-import { Workspace, OpenFile, PreviewPdf, Diagnostic, newModelId } from './types';
-import { workspaceRelativePath } from './diagnostics';
+import { Workspace, OpenFile, PreviewPdf, GeneratedFo, Diagnostic, newModelId } from './types';
+import { isInGeneratedFo, isSameFile, workspaceRelativePath } from './diagnostics';
 import './App.css';
 
 /** Absolute Windows path (C:\..., C:/..., \\server\...) rather than a workspace-relative one */
@@ -83,6 +83,20 @@ function AppContent() {
   // warnings (shown in the Output panel and as markers in the editor)
   const [generationResults, setGenerationResults] = useState<Map<string, { failed: boolean; diagnostics: Diagnostic[] }>>(new Map());
   const activeDiagnostics = (activeWorkspaceId && generationResults.get(activeWorkspaceId)?.diagnostics) || NO_DIAGNOSTICS;
+  // The generated FO of each workspace's latest generation, by workspace id (for Save FO As)
+  const [workspaceFos, setWorkspaceFos] = useState<Map<string, GeneratedFo>>(new Map());
+  const workspaceFosRef = useRef(workspaceFos);
+  useEffect(() => { workspaceFosRef.current = workspaceFos; }, [workspaceFos]);
+  // Workspace ids whose latest PDF generation is still running or waiting (shows Cancel in the toolbar)
+  const [generatingWorkspaces, setGeneratingWorkspaces] = useState<Set<string>>(new Set());
+  const setGenerating = (workspaceId: string, generating: boolean) => {
+    setGeneratingWorkspaces(prev => {
+      if (prev.has(workspaceId) === generating) return prev;
+      const next = new Set(prev);
+      if (generating) next.add(workspaceId); else next.delete(workspaceId);
+      return next;
+    });
+  };
 
   // State for updates
   const [updateAvailable, setUpdateAvailable] = useState<boolean>(false);
@@ -681,7 +695,8 @@ function AppContent() {
         selectedXmlFile,
         selectedXslFile,
         autoGenerate,
-        openFiles: openFiles.map(f => f.path.replace(activeWorkspace.path + '\\', ''))
+        // Not the generated FO: it's replaced by every generation
+        openFiles: openFiles.filter(f => !f.readOnly).map(f => f.path.replace(activeWorkspace.path + '\\', ''))
       };
       await window.electronAPI.saveWorkspaceSettings(activeWorkspace.path, settings);
     } catch (error) {
@@ -937,6 +952,10 @@ function AppContent() {
     if (activeFileIndex === -1) return;
 
     const file = openFiles[activeFileIndex];
+    if (file.readOnly) {
+      showToast('The generated FO is read-only. Use Save FO As to keep a copy.', 'info');
+      return;
+    }
     // saveFiles shows its own error toast
     if (await saveFiles([file])) {
       showToast(`Saved "${file.name}"`, 'success');
@@ -958,6 +977,7 @@ function AppContent() {
     latestGenerationRef.current.set(currentWorkspace.id, generationId);
     const isLatest = () => latestGenerationRef.current.get(currentWorkspace.id) === generationId;
 
+    setGenerating(currentWorkspace.id, true);
     try {
       setLogs('');
 
@@ -967,9 +987,17 @@ function AppContent() {
 
       const result = await window.electronAPI.generatePdf(currentWorkspace.path, xmlPath, xslPath, xslFolder);
       if (!isLatest()) return;
+      // Cancelled: keep the previous preview and its problems. Superseded results are never the latest.
+      if (!result.success && (result.cancelled || result.superseded)) return;
 
       const diagnostics = result.diagnostics ?? [];
       setGenerationResults(prev => new Map(prev).set(currentWorkspace.id, { failed: !result.success, diagnostics }));
+      setWorkspaceFos(prev => {
+        const next = new Map(prev);
+        if (result.foPath) next.set(currentWorkspace.id, { path: result.foPath, xmlFile: currentXmlFile });
+        else next.delete(currentWorkspace.id);
+        return next;
+      });
 
       if (result.success) {
         const timestamp = new Date().getTime();
@@ -977,6 +1005,7 @@ function AppContent() {
           url: `file:///${result.outputPath.replace(/\\/g, '/')}?t=${timestamp}`,
           path: result.outputPath,
           xmlFile: currentXmlFile,
+          xslFile: currentXslFile,
         };
         setWorkspacePdfs(prev => new Map(prev).set(currentWorkspace.id, pdf));
       } else {
@@ -1003,7 +1032,15 @@ function AppContent() {
         next.delete(currentWorkspace.id);
         return next;
       });
+    } finally {
+      if (isLatest()) setGenerating(currentWorkspace.id, false);
     }
+  };
+
+  const handleCancelGeneration = (workspacePath: string) => {
+    window.electronAPI.cancelGeneration(workspacePath).catch(error => {
+      console.error('Error cancelling generation:', error);
+    });
   };
 
   // ---- Getting the PDF out: Save PDF As and Open in default PDF viewer ----
@@ -1033,6 +1070,21 @@ function AppContent() {
     }
   };
 
+  const handleSaveFoAs = async () => {
+    const workspace = activeWorkspaceRef.current;
+    const fo = workspace ? workspaceFosRef.current.get(workspace.id) : undefined;
+    if (!workspace || !fo) {
+      showToast('There is no generated FO yet. Generate the PDF first.', 'info');
+      return;
+    }
+    try {
+      const result = await window.electronAPI.saveFoAs(workspace.path, fo.path, fo.xmlFile);
+      if (result) showToast(`Saved FO to ${result.filePath}`, 'success');
+    } catch (error: any) {
+      showToast(`Failed to save FO: ${error?.message ?? error}`, 'error');
+    }
+  };
+
   const handleOpenPdfExternally = async () => {
     const current = currentPreviewPdf();
     if (!current) return;
@@ -1045,19 +1097,67 @@ function AppContent() {
 
   useEffect(() => {
     const cleanupSave = window.electronAPI.onMenuSavePdf?.(() => handleSavePdfAs());
+    const cleanupSaveFo = window.electronAPI.onMenuSaveFo?.(() => handleSaveFoAs());
     const cleanupOpen = window.electronAPI.onMenuOpenPdf?.(() => handleOpenPdfExternally());
     return () => {
       cleanupSave?.();
+      cleanupSaveFo?.();
       cleanupOpen?.();
     };
   }, []);
 
   // A problem in the Output panel was clicked: open its file at its line
   const handleOpenDiagnostic = (diagnostic: Diagnostic) => {
+    if (isInGeneratedFo(diagnostic) && diagnostic.line !== undefined) {
+      openGeneratedFo(diagnostic.file!, diagnostic.line, diagnostic.column);
+      return;
+    }
     const workspace = activeWorkspaceRef.current;
     const relativePath = workspace ? workspaceRelativePath(diagnostic.file, workspace.path) : null;
     if (!relativePath || diagnostic.line === undefined) return;
     handleFileClick(relativePath, diagnostic.line, diagnostic.column);
+  };
+
+  // Shows a generated FO file read-only, at a line. There is at most one such tab: it shows the FO of the
+  // generation whose problem was clicked last, replacing an older one.
+  const openGeneratedFo = async (foPath: string, line: number, column?: number) => {
+    const files = openFilesRef.current;
+    const existing = files.findIndex(f => f.readOnly && isSameFile(f.path, foPath));
+    if (existing !== -1) {
+      if (existing === activeFileIndexRef.current) revealLineInEditor(line, column);
+      else {
+        setActiveFileIndex(existing);
+        setPendingHighlight({ line, column });
+      }
+      return;
+    }
+
+    let content: string;
+    try {
+      content = await window.electronAPI.readFile(foPath);
+    } catch {
+      showToast('The generated FO no longer exists. Generate the PDF again.', 'error');
+      return;
+    }
+    const tab: OpenFile = {
+      path: foPath,
+      name: 'Generated FO',
+      content,
+      originalContent: content,
+      isDirty: false,
+      readOnly: true,
+      modelId: newModelId(),
+    };
+    const current = openFilesRef.current;
+    const older = current.findIndex(f => f.readOnly);
+    if (older !== -1) {
+      setOpenFiles(current.map((f, i) => (i === older ? tab : f)));
+      setActiveFileIndex(older);
+    } else {
+      setOpenFiles([...current, tab]);
+      setActiveFileIndex(current.length);
+    }
+    setPendingHighlight({ line, column });
   };
 
   // Keyboard shortcuts
@@ -1209,8 +1309,12 @@ function AppContent() {
                       onSelectXslFile={setSelectedXslFile}
                       onToggleAutoGenerate={setAutoGenerate}
                       onGeneratePDF={handleGeneratePDF}
+                      isGenerating={generatingWorkspaces.has(workspace.id)}
+                      onCancelGeneration={() => handleCancelGeneration(workspace.path)}
                       hasPdf={workspacePdfs.has(workspace.id)}
                       onSavePdf={handleSavePdfAs}
+                      hasFo={workspaceFos.has(workspace.id)}
+                      onSaveFo={handleSaveFoAs}
                       onOpenPdf={handleOpenPdfExternally}
                     />
 
@@ -1283,16 +1387,22 @@ function AppContent() {
 
             <div className="resize-handle" onMouseDown={handleResizeMouseDown} />
 
-            {workspaces.map(workspace => (
-              workspace.id === activeWorkspaceId && (
+            {workspaces.map(workspace => {
+              if (workspace.id !== activeWorkspaceId) return null;
+              const pdf = workspacePdfs.get(workspace.id);
+              return (
                 <PdfViewer
                   key={`pdf-panel-${workspace.id}`}
-                  pdfUrl={workspacePdfs.get(workspace.id)?.url}
+                  pdfUrl={pdf?.url}
+                  pdfPath={pdf?.path}
                   workspaceName={workspace.name}
                   failed={generationResults.get(workspace.id)?.failed ?? false}
+                  source={pdf && { xmlFile: pdf.xmlFile, xslFile: pdf.xslFile }}
+                  // The toolbar's selection is the active workspace's, which this one is
+                  selectionChanged={!!pdf && (pdf.xmlFile !== selectedXmlFile || pdf.xslFile !== selectedXslFile)}
                 />
-              )
-            ))}
+              );
+            })}
           </>
         )}
 

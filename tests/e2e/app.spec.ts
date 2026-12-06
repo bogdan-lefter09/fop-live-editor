@@ -95,8 +95,8 @@ test.describe('PDF generation (needs real FOP)', () => {
     const { l } = await openWorkspace(true);
     await selectFiles(l, 'invoice.xml', 'invoice.xsl');
     await l.page.getByRole('button', { name: /generate/i }).first().click();
-    await expect(l.page.locator('iframe[title="PDF Preview - ws"]')).toBeVisible({ timeout: 60_000 });
-    const src = await l.page.locator('iframe[title="PDF Preview - ws"]').getAttribute('src');
+    await expect(l.page.locator('[aria-label="PDF Preview - ws"]')).toBeVisible({ timeout: 60_000 });
+    const src = await l.page.locator('[aria-label="PDF Preview - ws"]').getAttribute('data-src');
     expect(src).toMatch(/^file:\/\/\/.*\.pdf/);
     const pdfFile = decodeURI(src!.replace('file:///', '').split('?')[0]);
     expect(fs.readFileSync(pdfFile).subarray(0, 4).toString()).toBe('%PDF');
@@ -104,7 +104,7 @@ test.describe('PDF generation (needs real FOP)', () => {
   });
 
   const pdfFileOf = async (l: Launched, workspaceName: string) => {
-    const src = await l.page.locator(`iframe[title="PDF Preview - ${workspaceName}"]`).getAttribute('src');
+    const src = await l.page.locator(`[aria-label="PDF Preview - ${workspaceName}"]`).getAttribute('data-src');
     return decodeURI(src!.replace('file:///', '').split('?')[0]);
   };
 
@@ -116,7 +116,7 @@ test.describe('PDF generation (needs real FOP)', () => {
     await createWorkspaceViaUi(l, parent, 'alpha');
     await selectFiles(l, 'invoice.xml', 'invoice.xsl');
     await generate();
-    await expect(l.page.locator('iframe[title="PDF Preview - alpha"]')).toBeVisible({ timeout: 60_000 });
+    await expect(l.page.locator('[aria-label="PDF Preview - alpha"]')).toBeVisible({ timeout: 60_000 });
     const alphaPdf = await pdfFileOf(l, 'alpha');
     const alphaBytes = fs.readFileSync(alphaPdf);
 
@@ -128,12 +128,12 @@ test.describe('PDF generation (needs real FOP)', () => {
     await expect(l.page.locator('.workspace-name:visible')).toHaveText('beta');
     await selectFiles(l, 'sample.xml', 'sample.xsl');
     await generate();
-    await expect(l.page.locator('iframe[title="PDF Preview - beta"]')).toBeVisible({ timeout: 60_000 });
+    await expect(l.page.locator('[aria-label="PDF Preview - beta"]')).toBeVisible({ timeout: 60_000 });
     const betaPdf = await pdfFileOf(l, 'beta');
 
     // Back to the first workspace: its preview must still be its own PDF, untouched
     await l.page.locator('.workspace-tab-name', { hasText: 'alpha' }).click();
-    await expect(l.page.locator('iframe[title="PDF Preview - alpha"]')).toBeVisible();
+    await expect(l.page.locator('[aria-label="PDF Preview - alpha"]')).toBeVisible();
     expect(await pdfFileOf(l, 'alpha')).toBe(alphaPdf);
     expect(betaPdf).not.toBe(alphaPdf);
     expect(fs.readFileSync(alphaPdf).equals(alphaBytes)).toBe(true);
