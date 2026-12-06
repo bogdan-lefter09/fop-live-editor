@@ -3,11 +3,30 @@ interface PdfViewerProps {
   workspaceName: string;
   // Whether the last generation for this workspace failed
   failed: boolean;
+  // The XML and XSL (workspace-relative, e.g. xml/invoice.xml) that produced the PDF shown
+  source?: { xmlFile: string; xslFile: string };
+  // The toolbar now selects another pair than the one that produced the PDF shown
+  selectionChanged?: boolean;
 }
 
-export const PdfViewer = ({ pdfUrl, workspaceName, failed }: PdfViewerProps) => {
+// "xml/sub/invoice.xml" -> "sub/invoice.xml", as in the toolbar's file lists
+const displayName = (file: string) => file.replace(/^(xml|xsl)\//, '');
+
+export const PdfViewer = ({ pdfUrl, workspaceName, failed, source, selectionChanged }: PdfViewerProps) => {
   return (
     <div className="right-panel">
+      {pdfUrl && source && (
+        <div className="pdf-source" aria-label="Rendered from">
+          <span className="pdf-source-file" title={source.xmlFile}>{displayName(source.xmlFile)}</span>
+          <span className="pdf-source-times" aria-hidden="true">×</span>
+          <span className="pdf-source-file" title={source.xslFile}>{displayName(source.xslFile)}</span>
+          {selectionChanged && (
+            <span className="pdf-source-note" title="The toolbar selects other files. Generate the PDF to see them.">
+              (other files selected; not generated yet)
+            </span>
+          )}
+        </div>
+      )}
       <div className="pdf-viewer">
         {pdfUrl ? (
           <iframe

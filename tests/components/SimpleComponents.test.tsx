@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Toolbar } from '../../src/renderer/components/Toolbar';
 import { WorkspaceTabBar } from '../../src/renderer/components/WorkspaceTabBar';
@@ -15,8 +15,8 @@ describe('Toolbar', () => {
     xsl: [{ name: 's.xsl', path: 's.xsl', type: 'file' as const }],
   };
   const setup = (over = {}) => {
-    const handlers = { onSelectXmlFile: vi.fn(), onSelectXslFile: vi.fn(), onToggleAutoGenerate: vi.fn(), onGeneratePDF: vi.fn(), onSavePdf: vi.fn(), onOpenPdf: vi.fn() };
-    render(<Toolbar workspaceFiles={files} selectedXmlFile="" selectedXslFile="" autoGenerate={false} hasPdf={false} {...handlers} {...over} />);
+    const handlers = { onSelectXmlFile: vi.fn(), onSelectXslFile: vi.fn(), onToggleAutoGenerate: vi.fn(), onGeneratePDF: vi.fn(), onCancelGeneration: vi.fn(), onSavePdf: vi.fn(), onSaveFo: vi.fn(), onOpenPdf: vi.fn() };
+    render(<Toolbar workspaceFiles={files} selectedXmlFile="" selectedXslFile="" autoGenerate={false} isGenerating={false} hasPdf={false} hasFo={false} {...handlers} {...over} />);
     return handlers;
   };
 
@@ -45,6 +45,27 @@ describe('Toolbar', () => {
     expect(h.onSelectXmlFile).toHaveBeenCalledWith('xml/sub/a.xml');
     expect(h.onSelectXslFile).toHaveBeenCalledWith('xsl/s.xsl');
     expect(h.onToggleAutoGenerate).toHaveBeenCalledWith(true);
+  });
+
+  it('shows Cancel only while generating, and calls the handler', async () => {
+    const h = setup({ selectedXmlFile: 'xml/b.xml', selectedXslFile: 'xsl/s.xsl' });
+    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
+    cleanup();
+    const h2 = setup({ selectedXmlFile: 'xml/b.xml', selectedXslFile: 'xsl/s.xsl', isGenerating: true });
+    expect(screen.getByText('Generating...')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(h2.onCancelGeneration).toHaveBeenCalledTimes(1);
+    expect(h.onCancelGeneration).not.toHaveBeenCalled();
+  });
+
+  it('enables Save FO As whenever there is a generated FO, even without a PDF', async () => {
+    setup();
+    expect(screen.getByRole('button', { name: 'Save FO As...' })).toBeDisabled();
+    cleanup();
+    const h = setup({ hasFo: true });
+    expect(screen.getByRole('button', { name: 'Save PDF As...' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Save FO As...' }));
+    expect(h.onSaveFo).toHaveBeenCalledTimes(1);
   });
 
   it('disables Save PDF As and Open in Viewer while there is no PDF', () => {
@@ -181,6 +202,7 @@ describe('LogPanel', () => {
       { severity: 'error', source: 'xslt', message: 'Error parsing XPath expression', file: 'c:/work/WS/xsl/common/layout.xsl', line: 12, column: 5 },
       { severity: 'warning', source: 'fo', message: 'Content overflows the viewport' },
       { severity: 'error', source: 'xslt', message: 'In another folder', file: 'C:\\Elsewhere\\shared.xsl', line: 3 },
+      { severity: 'error', source: 'fo', message: 'Invalid child fo:bogus', file: 'C:\\app\\pdf-output\\1\\abc\\preview-7.fo', line: 40, column: 7 },
     ];
     const renderPanel = (over = {}) => {
       const onOpenDiagnostic = vi.fn();
@@ -196,22 +218,24 @@ describe('LogPanel', () => {
         '✗Error parsing XPath expressionxsl/common/layout.xsl:12:5',
         '⚠Content overflows the viewport',
         '✗In another folderC:\\Elsewhere\\shared.xsl:3',
+        '✗Invalid child fo:bogusgenerated FO:40:7',
       ]);
-      expect(screen.getByText('(2 errors, 1 warning)')).toBeInTheDocument();
+      expect(screen.getByText('(3 errors, 1 warning)')).toBeInTheDocument();
       expect(screen.getByText('log text')).toBeInTheDocument();
     });
 
-    it('opens problems in workspace files, and only those', async () => {
+    it('opens problems in workspace files and in the generated FO, and only those', async () => {
       const onOpen = renderPanel();
       const buttons = within(screen.getByRole('list', { name: 'Problems' })).getAllByRole('button');
-      expect(buttons).toHaveLength(1);
+      expect(buttons).toHaveLength(2);
       await userEvent.click(buttons[0]);
-      expect(onOpen).toHaveBeenCalledWith(diagnostics[0]);
+      await userEvent.click(buttons[1]);
+      expect(onOpen.mock.calls.map(c => c[0])).toEqual([diagnostics[0], diagnostics[3]]);
     });
 
     it('shows the counts on the toggle button while hidden', () => {
       render(<LogPanel logs="" showLogs={false} onClearLogs={vi.fn()} onHideLogs={vi.fn()} onShowLogs={vi.fn()} diagnostics={diagnostics} workspacePath={ws} />);
-      expect(screen.getByRole('button', { name: 'Show Output / Errors (2 errors, 1 warning)' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Show Output / Errors (3 errors, 1 warning)' })).toBeInTheDocument();
     });
 
     it('has no list without problems', () => {
@@ -225,6 +249,24 @@ describe('PdfViewer', () => {
   it('renders the PDF in an iframe', () => {
     render(<PdfViewer pdfUrl="file:///x.pdf?t=1" workspaceName="WS" failed={false} />);
     expect(screen.getByTitle('PDF Preview - WS')).toHaveAttribute('src', 'file:///x.pdf?t=1');
+  });
+
+  it('names the XML and XSL that produced the PDF', () => {
+    render(<PdfViewer pdfUrl="file:///x.pdf" workspaceName="WS" failed={false} source={{ xmlFile: 'xml/sub/invoice.xml', xslFile: 'xsl/invoice.xsl' }} />);
+    const header = screen.getByLabelText('Rendered from');
+    expect(header).toHaveTextContent('sub/invoice.xml×invoice.xsl');
+    expect(within(header).getByText('sub/invoice.xml')).toHaveAttribute('title', 'xml/sub/invoice.xml');
+    expect(screen.queryByText(/not generated yet/)).not.toBeInTheDocument();
+  });
+
+  it('says when the toolbar selects other files than the ones shown', () => {
+    render(<PdfViewer pdfUrl="file:///x.pdf" workspaceName="WS" failed={false} source={{ xmlFile: 'xml/a.xml', xslFile: 'xsl/a.xsl' }} selectionChanged />);
+    expect(screen.getByText(/other files selected; not generated yet/)).toBeInTheDocument();
+  });
+
+  it('has no header without a PDF', () => {
+    render(<PdfViewer pdfUrl={undefined} workspaceName="WS" failed source={{ xmlFile: 'xml/a.xml', xslFile: 'xsl/a.xsl' }} />);
+    expect(screen.queryByLabelText('Rendered from')).not.toBeInTheDocument();
   });
 
   it('shows the empty state', () => {
