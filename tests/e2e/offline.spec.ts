@@ -34,7 +34,10 @@ test('the editor loads and works with all network requests blocked', async () =>
   await l.page.locator('.monaco-editor .view-line').nth(1).click();
   await l.page.keyboard.press('End');
   await l.page.keyboard.type(' typed');
-  await expect(l.page.locator('.monaco-editor .view-lines')).toContainText('offline text</item> typed');
+  // Read the model, not the rendered lines: in a narrow window (as in CI) the line wraps, and the
+  // DOM doesn't keep the wrapped part next to the rest of the line
+  await expect.poll(() => l.page.evaluate(() => (window as any).monaco.editor.getEditors()[0].getValue()))
+    .toContain('offline text</item> typed');
   await expect(l.page.locator('.inner-tab', { hasText: 'offline.xml' }).locator('.dirty-indicator')).toBeVisible();
 
   // The find widget is part of the bundled editor features
