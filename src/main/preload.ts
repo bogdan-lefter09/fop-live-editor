@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   deleteFile: (workspacePath: string, filePath: string) => ipcRenderer.invoke('delete-file', workspacePath, filePath),
   searchWorkspace: (workspacePath: string, searchQuery: string, options: { caseSensitive: boolean; useRegex: boolean }) => ipcRenderer.invoke('search-workspace', workspacePath, searchQuery, options),
   generatePdf: (workspacePath: string, xmlPath: string, xslPath: string, xslFolder: string) => ipcRenderer.invoke('generate-pdf', workspacePath, xmlPath, xslPath, xslFolder),
+  cancelGeneration: (workspacePath: string) => ipcRenderer.invoke('cancel-generation', workspacePath),
   savePdfAs: (workspacePath: string, pdfPath: string, xmlFile: string) => ipcRenderer.invoke('save-pdf-as', workspacePath, pdfPath, xmlFile),
   openPdfExternally: (pdfPath: string, xmlFile: string) => ipcRenderer.invoke('open-pdf-externally', pdfPath, xmlFile),
   onGenerationLog: (callback: (log: string) => void) => {
@@ -86,6 +87,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setSkipDeleteConfirm: (value: boolean) => ipcRenderer.invoke('set-skip-delete-confirm', value),
 
   // FOP Settings functions
+  getGenerationSettings: () => ipcRenderer.invoke('get-generation-settings'),
+  saveGenerationSettings: (settings: { timeoutSeconds: number; heapMb: number }) => ipcRenderer.invoke('save-generation-settings', settings),
   getFopSettings: () => ipcRenderer.invoke('get-fop-settings'),
   saveFopSettings: (settings: { useBundled: boolean; customFopPath?: string }) => ipcRenderer.invoke('save-fop-settings', settings),
   validateFopDirectory: (fopPath: string) => ipcRenderer.invoke('validate-fop-directory', fopPath),

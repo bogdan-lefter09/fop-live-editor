@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Toolbar } from '../../src/renderer/components/Toolbar';
 import { WorkspaceTabBar } from '../../src/renderer/components/WorkspaceTabBar';
@@ -15,8 +15,8 @@ describe('Toolbar', () => {
     xsl: [{ name: 's.xsl', path: 's.xsl', type: 'file' as const }],
   };
   const setup = (over = {}) => {
-    const handlers = { onSelectXmlFile: vi.fn(), onSelectXslFile: vi.fn(), onToggleAutoGenerate: vi.fn(), onGeneratePDF: vi.fn(), onSavePdf: vi.fn(), onOpenPdf: vi.fn() };
-    render(<Toolbar workspaceFiles={files} selectedXmlFile="" selectedXslFile="" autoGenerate={false} hasPdf={false} {...handlers} {...over} />);
+    const handlers = { onSelectXmlFile: vi.fn(), onSelectXslFile: vi.fn(), onToggleAutoGenerate: vi.fn(), onGeneratePDF: vi.fn(), onCancelGeneration: vi.fn(), onSavePdf: vi.fn(), onOpenPdf: vi.fn() };
+    render(<Toolbar workspaceFiles={files} selectedXmlFile="" selectedXslFile="" autoGenerate={false} isGenerating={false} hasPdf={false} {...handlers} {...over} />);
     return handlers;
   };
 
@@ -45,6 +45,17 @@ describe('Toolbar', () => {
     expect(h.onSelectXmlFile).toHaveBeenCalledWith('xml/sub/a.xml');
     expect(h.onSelectXslFile).toHaveBeenCalledWith('xsl/s.xsl');
     expect(h.onToggleAutoGenerate).toHaveBeenCalledWith(true);
+  });
+
+  it('shows Cancel only while generating, and calls the handler', async () => {
+    const h = setup({ selectedXmlFile: 'xml/b.xml', selectedXslFile: 'xsl/s.xsl' });
+    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
+    cleanup();
+    const h2 = setup({ selectedXmlFile: 'xml/b.xml', selectedXslFile: 'xsl/s.xsl', isGenerating: true });
+    expect(screen.getByText('Generating...')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(h2.onCancelGeneration).toHaveBeenCalledTimes(1);
+    expect(h.onCancelGeneration).not.toHaveBeenCalled();
   });
 
   it('disables Save PDF As and Open in Viewer while there is no PDF', () => {
