@@ -1,4 +1,4 @@
-name: CI
+name: Build and test
 
 on:
   pull_request:
@@ -11,7 +11,7 @@ permissions:
 
 # A new push to a PR cancels the run of the previous one. Runs on main always finish.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
