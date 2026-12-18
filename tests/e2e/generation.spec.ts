@@ -68,3 +68,32 @@ test.describe('cancelling a generation (needs real FOP)', () => {
     await l.close();
   });
 });
+
+test.describe('the preview names what it shows (needs real FOP)', () => {
+  test.skip(!hasFop, 'Set FOP_DIR, GSON_JAR and FOP_JAVA_HOME/JAVA_HOME to run');
+
+  test('shows the XML and XSL of the PDF shown, until a generation with other files finishes', async () => {
+    const parent = tmpDir('fop-e2e-parent-');
+    const l = await launchApp({ withFop: true });
+    await createWorkspaceViaUi(l, parent, 'ws');
+    await l.page.getByLabel('Auto-generate').uncheck();
+    const header = l.page.getByLabel('Rendered from');
+    const preview = l.page.locator('iframe[title="PDF Preview - ws"]');
+
+    await l.page.locator('select:visible').nth(0).selectOption({ label: 'invoice.xml' });
+    await l.page.locator('select:visible').nth(1).selectOption({ label: 'invoice.xsl' });
+    await l.page.getByRole('button', { name: 'Generate PDF' }).click();
+    await expect(preview).toBeVisible({ timeout: 60_000 });
+    await expect(header).toHaveText('invoice.xml×invoice.xsl');
+
+    // Selecting other files doesn't change what the preview shows, and says so
+    await l.page.locator('select:visible').nth(0).selectOption({ label: 'sample.xml' });
+    await l.page.locator('select:visible').nth(1).selectOption({ label: 'sample.xsl' });
+    await expect(header).toContainText('invoice.xml×invoice.xsl');
+    await expect(header).toContainText('other files selected; not generated yet');
+
+    await l.page.getByRole('button', { name: 'Generate PDF' }).click();
+    await expect(header).toHaveText('sample.xml×sample.xsl', { timeout: 60_000 });
+    await l.close();
+  });
+});

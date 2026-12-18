@@ -1005,6 +1005,7 @@ function AppContent() {
           url: `file:///${result.outputPath.replace(/\\/g, '/')}?t=${timestamp}`,
           path: result.outputPath,
           xmlFile: currentXmlFile,
+          xslFile: currentXslFile,
         };
         setWorkspacePdfs(prev => new Map(prev).set(currentWorkspace.id, pdf));
       } else {
@@ -1386,16 +1387,21 @@ function AppContent() {
 
             <div className="resize-handle" onMouseDown={handleResizeMouseDown} />
 
-            {workspaces.map(workspace => (
-              workspace.id === activeWorkspaceId && (
+            {workspaces.map(workspace => {
+              if (workspace.id !== activeWorkspaceId) return null;
+              const pdf = workspacePdfs.get(workspace.id);
+              return (
                 <PdfViewer
                   key={`pdf-panel-${workspace.id}`}
-                  pdfUrl={workspacePdfs.get(workspace.id)?.url}
+                  pdfUrl={pdf?.url}
                   workspaceName={workspace.name}
                   failed={generationResults.get(workspace.id)?.failed ?? false}
+                  source={pdf && { xmlFile: pdf.xmlFile, xslFile: pdf.xslFile }}
+                  // The toolbar's selection is the active workspace's, which this one is
+                  selectionChanged={!!pdf && (pdf.xmlFile !== selectedXmlFile || pdf.xslFile !== selectedXslFile)}
                 />
-              )
-            ))}
+              );
+            })}
           </>
         )}
 

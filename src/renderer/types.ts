@@ -31,6 +31,8 @@ export interface PreviewPdf {
   path: string;
   // Workspace-relative XML file it was generated from, e.g. xml/invoice.xml (names the saved PDF)
   xmlFile: string;
+  // Workspace-relative stylesheet it was generated with, e.g. xsl/invoice.xsl
+  xslFile: string;
 }
 
 /** The FO of a workspace's latest generation that got that far, for Save FO As */

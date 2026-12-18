@@ -251,6 +251,24 @@ describe('PdfViewer', () => {
     expect(screen.getByTitle('PDF Preview - WS')).toHaveAttribute('src', 'file:///x.pdf?t=1');
   });
 
+  it('names the XML and XSL that produced the PDF', () => {
+    render(<PdfViewer pdfUrl="file:///x.pdf" workspaceName="WS" failed={false} source={{ xmlFile: 'xml/sub/invoice.xml', xslFile: 'xsl/invoice.xsl' }} />);
+    const header = screen.getByLabelText('Rendered from');
+    expect(header).toHaveTextContent('sub/invoice.xml×invoice.xsl');
+    expect(within(header).getByText('sub/invoice.xml')).toHaveAttribute('title', 'xml/sub/invoice.xml');
+    expect(screen.queryByText(/not generated yet/)).not.toBeInTheDocument();
+  });
+
+  it('says when the toolbar selects other files than the ones shown', () => {
+    render(<PdfViewer pdfUrl="file:///x.pdf" workspaceName="WS" failed={false} source={{ xmlFile: 'xml/a.xml', xslFile: 'xsl/a.xsl' }} selectionChanged />);
+    expect(screen.getByText(/other files selected; not generated yet/)).toBeInTheDocument();
+  });
+
+  it('has no header without a PDF', () => {
+    render(<PdfViewer pdfUrl={undefined} workspaceName="WS" failed source={{ xmlFile: 'xml/a.xml', xslFile: 'xsl/a.xsl' }} />);
+    expect(screen.queryByLabelText('Rendered from')).not.toBeInTheDocument();
+  });
+
   it('shows the empty state', () => {
     render(<PdfViewer pdfUrl={undefined} workspaceName="WS" failed={false} />);
     expect(screen.getByText('No PDF generated yet')).toBeInTheDocument();
