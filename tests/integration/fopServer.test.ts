@@ -377,6 +377,68 @@ describe.skipIf(!usable)('FopServer (integration)', () => {
     });
   });
 
+  describe('the generated FO file', () => {
+    const write = (name: string, content: string) => {
+      const dir = path.join(tmp, 'fofile');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, name), content);
+      return path.join(dir, name);
+    };
+    // Text and attributes that a serializer could easily change: escapes, quotes, line breaks, and two
+    // inlines with nothing between them, where added whitespace would show up in the PDF as a space
+    const xsl = () => write('fo.xsl', `<?xml version="1.0"?>
+<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:fo="http://www.w3.org/1999/XSL/Format">
+  <xsl:output method="xml" indent="yes"/>
+  <xsl:template match="/">
+    <fo:root>
+      <fo:layout-master-set>
+        <fo:simple-page-master master-name="A4" page-width="210mm" page-height="297mm" margin="20mm"><fo:region-body/></fo:simple-page-master>
+      </fo:layout-master-set>
+      <fo:page-sequence master-reference="A4">
+        <fo:flow flow-name="xsl-region-body">
+          <fo:block id="b1" role="{doc/@role}"><fo:inline>a</fo:inline><fo:inline>b</fo:inline><xsl:value-of select="doc"/></fo:block>
+        </fo:flow>
+      </fo:page-sequence>
+    </fo:root>
+  </xsl:template>
+</xsl:stylesheet>`);
+    const xml = () => write('fo.xml', '<doc role="say &quot;hi&quot;&#10;twice"> c &amp; &lt;d&gt;&#13;</doc>');
+
+    it('writes the FO next to the PDF, one element per line, and reports its path', async () => {
+      const res = await send({ action: 'generate', xmlPath: xml(), xslPath: xsl(), outputPath: path.join(tmp, 'fo-next.pdf') });
+      expect(res.status).toBe('success');
+      const fo = path.join(tmp, 'fo-next.fo');
+      expect(path.resolve(res.foPath).toLowerCase()).toBe(fo.toLowerCase());
+      const text = fs.readFileSync(fo, 'utf8');
+      expect(text.startsWith('<?xml version="1.0" encoding="UTF-8"?>')).toBe(true);
+      const lines = text.split('\n');
+      for (const name of ['fo:root', 'fo:layout-master-set', 'fo:simple-page-master', 'fo:page-sequence', 'fo:flow']) {
+        expect(lines.filter(l => l.includes(`<${name}`))).toHaveLength(1);
+      }
+      expect(lines.length).toBeGreaterThan(8);
+    });
+
+    it('keeps the content exactly: line breaks go only inside tags', async () => {
+      const res = await send({ action: 'generate', xmlPath: xml(), xslPath: xsl(), outputPath: path.join(tmp, 'fo-exact.pdf') });
+      expect(res.status).toBe('success');
+      const text = fs.readFileSync(path.join(tmp, 'fo-exact.fo'), 'utf8');
+      // Nothing between the two inlines and the text, despite indent="yes" in the stylesheet
+      expect(text).toContain('>a</fo:inline\n');
+      const block = text.slice(text.indexOf('<fo:block'), text.indexOf('</fo:block'));
+      expect(block.replace(/<[^>]*>/g, '')).toBe('ab c &amp; &lt;d&gt;&#13;');
+      expect(block).toContain('role="say &quot;hi&quot;&#10;twice"');
+    });
+
+    it('writes the FO where the request says', async () => {
+      const foPath = path.join(tmp, 'elsewhere', 'chosen.fo');
+      fs.mkdirSync(path.dirname(foPath), { recursive: true });
+      const res = await send({ action: 'generate', xmlPath: xml(), xslPath: xsl(), outputPath: path.join(tmp, 'fo-chosen.pdf'), foPath });
+      expect(res.status).toBe('success');
+      expect(fs.existsSync(foPath)).toBe(true);
+      expect(fs.existsSync(path.join(tmp, 'fo-chosen.fo'))).toBe(false);
+    });
+  });
+
   describe('diagnostics (errors and warnings with their location)', () => {
     const dir = () => path.join(tmp, 'diag');
     const file = (name: string, content: string) => {
@@ -455,15 +517,34 @@ describe.skipIf(!usable)('FopServer (integration)', () => {
       expect(res.diagnostics.some((d: any) => sameFile(d.file, imported) && d.line === 5)).toBe(true);
     });
 
-    it('reports invalid FO as an FOP error without a file location', async () => {
-      const res = await run(okXml(), file('badfo.xsl', foStylesheet('<fo:block><fo:bogus/></fo:block>')), 'd-fo.pdf');
+    it('locates invalid FO in the generated FO file', async () => {
+      const res = await run(okXml(), file('badfo.xsl', foStylesheet('<fo:block>x</fo:block><fo:block><fo:bogus/></fo:block>')), 'd-fo.pdf');
       expect(res.status).toBe('error');
       expect(res.diagnostics).toHaveLength(1);
-      expect(res.diagnostics[0]).toMatchObject({ severity: 'error', source: 'fo' });
-      expect(res.diagnostics[0].message).toContain('fo:bogus');
-      // The location would be in the FO generated in memory, which isn't a file
-      expect(res.diagnostics[0].file).toBeUndefined();
+      const [d] = res.diagnostics;
+      expect(d).toMatchObject({ severity: 'error', source: 'fo' });
+      expect(d.message).toContain('fo:bogus');
+      expect(d.message).not.toMatch(/See position/);
+      // The FO was written next to the PDF; the error points at the line with fo:bogus in it
+      const fo = path.join(tmp, 'd-fo.fo');
+      expect(sameFile(d.file, fo)).toBe(true);
+      expect(sameFile(res.foPath, fo)).toBe(true);
+      const lines = fs.readFileSync(fo, 'utf8').split('\n');
+      expect(lines[d.line - 1]).toContain('<fo:bogus');
+      expect(d.column).toBeGreaterThan(0);
       expectCleanMessages(res.diagnostics);
+    });
+
+    it('locates FOP warnings in the generated FO file', async () => {
+      const xsl = file('overflow.xsl', foStylesheet(
+        '<fo:block>x</fo:block><fo:block><fo:inline-container width="5mm"><fo:block>Averyveryverylongwordthatcannotfitinthereatalllllllllll</fo:block></fo:inline-container></fo:block>'));
+      const res = await run(okXml(), xsl, 'd-overflow.pdf');
+      expect(res.status).toBe('success');
+      const fo = path.join(tmp, 'd-overflow.fo');
+      const located = res.diagnostics.filter((d: any) => d.severity === 'warning' && sameFile(d.file, fo));
+      expect(located.length).toBeGreaterThan(0);
+      const lines = fs.readFileSync(fo, 'utf8').split('\n');
+      expect(located.every((d: any) => d.line >= 1 && d.line <= lines.length)).toBe(true);
     });
 
     it('reports FOP warnings and xsl:message while still generating the PDF', async () => {
@@ -479,6 +560,14 @@ describe.skipIf(!usable)('FopServer (integration)', () => {
       expect(messages).toMatch(/overflows/i);
       expect(messages).toContain('note from the stylesheet');
       expectCleanMessages(res.diagnostics);
+    });
+
+    it('does not report a partial FO when the stylesheet fails', async () => {
+      const xsl = file('runtime.xsl', foStylesheet('<fo:block><xsl:value-of select="document(\'missing.xml\')/x"/><xsl:message terminate="yes">stop</xsl:message></fo:block>'));
+      const res = await run(okXml(), xsl, 'd-partial.pdf');
+      expect(res.status).toBe('error');
+      expect(res.foPath).toBeUndefined();
+      expect(res.diagnostics.every((d: any) => d.source !== 'fo')).toBe(true);
     });
 
     it('sends no diagnostics for a clean generation', async () => {

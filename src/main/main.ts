@@ -163,6 +163,14 @@ function createApplicationMenu() {
           }
         },
         {
+          label: 'Save FO As...',
+          click: () => {
+            if (mainWindow) {
+              mainWindow.webContents.send('menu-save-fo');
+            }
+          }
+        },
+        {
           label: 'Open PDF in Default Viewer',
           click: () => {
             if (mainWindow) {
@@ -580,14 +588,16 @@ ipcMain.handle('search-workspace', async (_event, workspacePath: string, searchQ
 ipcMain.handle('generate-pdf', async (_event, workspacePath: string, xmlPath: string, xslPath: string, xslFolder: string) => {
   const log = (text: string) => mainWindow?.webContents.send('generation-log', text);
   // Returned rather than thrown: a thrown error reaches the renderer as its message only
-  const failure = (message: string, diagnostics: any[] = []) => {
+  const failure = (message: string, diagnostics: any[] = [], foPath?: string) => {
     log(`\n✗ Error: ${message}\n`);
-    return { success: false, error: message, diagnostics };
+    return { success: false, error: message, diagnostics, foPath };
   };
 
   try {
     // A new file per generation, in a folder per workspace (see pdfOutput.ts)
     const outputPdf = pdfOutput.newOutputPath(pdfOutput.workspaceOutputDir(app.getPath('userData'), workspacePath));
+    // The FO the stylesheet generates, which FOP then renders (see FoWriter in FopServer.java)
+    const foPath = pdfOutput.foPathFor(outputPdf);
 
     // Validate input files exist
     if (!fs.existsSync(xmlPath)) {
@@ -615,6 +625,7 @@ ipcMain.handle('generate-pdf', async (_event, workspacePath: string, xmlPath: st
       xmlPath,
       xslPath,
       outputPath: outputPdf,
+      foPath,
       workingDir: xslFolder,
       configPath
     });
@@ -639,7 +650,8 @@ ipcMain.handle('generate-pdf', async (_event, workspacePath: string, xmlPath: st
     const response = outcome.response;
     const diagnostics = response.diagnostics ?? [];
     if (response.status !== 'success') {
-      return failure(response.message || 'Unknown error', diagnostics);
+      // The FO is only there if the stylesheet ran to the end; then it shows what FOP didn't like
+      return failure(response.message || 'Unknown error', diagnostics, response.foPath ? foPath : undefined);
     }
 
     log(`\n✓ ${response.message}\n`);
@@ -654,6 +666,7 @@ ipcMain.handle('generate-pdf', async (_event, workspacePath: string, xmlPath: st
     return {
       success: true,
       outputPath: outputPdf,
+      foPath,
       diagnostics
     };
   } catch (error: any) {
@@ -666,21 +679,27 @@ ipcMain.handle('cancel-generation', async (_event, workspacePath: string) => {
   return fopServer.cancel(pdfExport.workspaceKey(workspacePath));
 });
 
-// Save a generated preview PDF to a location the user picks. Resolves to null if the dialog was cancelled.
-ipcMain.handle('save-pdf-as', async (_event, workspacePath: string, pdfPath: string, xmlFile: string) => {
+// Save a generated preview PDF, or the FO it was rendered from, to a location the user picks.
+// Resolves to null if the dialog was cancelled. Only files in this instance's preview folder are accepted.
+async function savePreviewAs(kind: 'pdf' | 'fo', workspacePath: string, previewPath: string, xmlFile: string) {
   const userData = app.getPath('userData');
-  if (!pdfExport.isPreviewPdf(userData, pdfPath)) {
-    throw new Error('The preview PDF no longer exists. Generate the PDF again.');
+  const isPreview = kind === 'pdf' ? pdfExport.isPreviewPdf(userData, previewPath) : pdfExport.isPreviewFo(userData, previewPath);
+  if (!isPreview) {
+    throw new Error(kind === 'pdf'
+      ? 'The preview PDF no longer exists. Generate the PDF again.'
+      : 'The generated FO no longer exists. Generate the PDF again.');
   }
 
   const lastFolders = store.get('pdfExportFolders', {}) as Record<string, string>;
   const options: SaveDialogOptions = {
-    title: 'Save PDF As',
-    defaultPath: path.join(pdfExport.defaultSaveFolder(lastFolders, workspacePath), pdfExport.suggestedPdfName(xmlFile)),
-    filters: [{ name: 'PDF files', extensions: ['pdf'] }],
+    title: kind === 'pdf' ? 'Save PDF As' : 'Save FO As',
+    defaultPath: path.join(pdfExport.defaultSaveFolder(lastFolders, workspacePath), pdfExport.suggestedPdfName(xmlFile, `.${kind}`)),
+    filters: kind === 'pdf'
+      ? [{ name: 'PDF files', extensions: ['pdf'] }]
+      : [{ name: 'XSL-FO files', extensions: ['fo'] }, { name: 'XML files', extensions: ['xml'] }],
   };
   // A regeneration while the dialog is open deletes the preview, so save from a snapshot of it
-  const snapshot = pdfExport.snapshotForSave(userData, pdfPath);
+  const snapshot = pdfExport.snapshotForSave(userData, previewPath);
   try {
     const result = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options);
     if (result.canceled || !result.filePath) return null;
@@ -691,7 +710,13 @@ ipcMain.handle('save-pdf-as', async (_event, workspacePath: string, pdfPath: str
   } finally {
     pdfExport.discardSnapshot(snapshot);
   }
-});
+}
+
+ipcMain.handle('save-pdf-as', (_event, workspacePath: string, pdfPath: string, xmlFile: string) =>
+  savePreviewAs('pdf', workspacePath, pdfPath, xmlFile));
+
+ipcMain.handle('save-fo-as', (_event, workspacePath: string, foPath: string, xmlFile: string) =>
+  savePreviewAs('fo', workspacePath, foPath, xmlFile));
 
 // Open a generated preview PDF in the system's PDF viewer. The viewer gets a copy, so regenerating
 // (which deletes older previews) never touches the file it has open.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countBySeverity, formatLocation, isSameFile, markersForFile, summary, workspaceRelativePath } from '../../src/renderer/diagnostics';
+import { canOpenDiagnostic, countBySeverity, formatLocation, isInGeneratedFo, isSameFile, markersForFile, summary, workspaceRelativePath } from '../../src/renderer/diagnostics';
 import type { Diagnostic } from '../../src/renderer/types';
 
 const ws = 'C:\\Work\\Invoices';
@@ -38,6 +38,29 @@ describe('formatLocation', () => {
 
   it('keeps the absolute path for files outside the workspace', () => {
     expect(formatLocation(at({ file: 'D:\\shared\\x.xsl', line: 1 }), ws)).toBe('D:\\shared\\x.xsl:1');
+  });
+
+  it('names the generated FO instead of showing its path in the app folder', () => {
+    const fo = 'C:\\Users\\me\\AppData\\Roaming\\app\\pdf-output\\1\\abc\\preview-7.fo';
+    expect(formatLocation(at({ source: 'fo', file: fo, line: 40, column: 7 }), ws)).toBe('generated FO:40:7');
+  });
+});
+
+describe('canOpenDiagnostic', () => {
+  const at = (over: Partial<Diagnostic>): Diagnostic => ({ severity: 'error', source: 'xslt', message: 'm', line: 3, ...over });
+  const fo = 'C:\\app\\pdf-output\\1\\abc\\preview-7.fo';
+
+  it('opens workspace files and the generated FO, when there is a line', () => {
+    expect(canOpenDiagnostic(at({ file: `${ws}\\xsl\\a.xsl` }), ws)).toBe(true);
+    expect(canOpenDiagnostic(at({ source: 'fo', file: fo }), ws)).toBe(true);
+    expect(isInGeneratedFo(at({ source: 'fo', file: fo }))).toBe(true);
+  });
+
+  it('does not open files outside the workspace, problems without a line, or FOP problems without a file', () => {
+    expect(canOpenDiagnostic(at({ file: 'D:\\shared\\x.xsl' }), ws)).toBe(false);
+    expect(canOpenDiagnostic(at({ file: `${ws}\\xsl\\a.xsl`, line: undefined }), ws)).toBe(false);
+    expect(canOpenDiagnostic(at({ source: 'fo', file: undefined }), ws)).toBe(false);
+    expect(isInGeneratedFo(at({ source: 'xslt', file: fo }))).toBe(false);
   });
 });
 
