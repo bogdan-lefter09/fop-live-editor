@@ -7,12 +7,22 @@ A desktop application for editing and previewing XSL-FO transformations in real-
 
 ## Features
 
-- � **Workspace System** - Multi-workspace tabs with persistent settings
-- 📝 **Monaco Editor** - VS Code editor with XML/XSL syntax highlighting
-- 🗂️ **File Explorer** - Hierarchical folder structure with context menu operations
-- 👁️ **Live PDF Preview** - Persistent FOP server for fast generation (50-80% faster)
-- 🔍 **Full-text Search** - Workspace-wide search with regex support
-- ⚡ **Auto-generate** - Optional debounced PDF generation on file save
+- 🗃️ **Workspaces** - Several workspaces in tabs, each with its own files, selection and settings
+- 📝 **XML/XSL editor** - The Monaco (VS Code) editor, with:
+  - well-formedness errors marked as you type, before any generation
+  - end tags inserted as you type, and renaming a tag renames its partner
+  - Format Document (`Shift+Alt+F`), which only changes whitespace that can't change the PDF
+- 👁️ **Live PDF preview** - A long-running FOP server renders the PDF in the app. Regenerating keeps your zoom and scroll position. The preview shows which XML and XSL produced it.
+- ⚡ **Auto-generate** - Regenerates the PDF when a file changes, in the app or in another editor
+- 🎯 **Errors where they are** - XSLT and FOP errors and warnings are listed with their file and line. Click one to open the file at that line, which is also marked in the editor.
+- 🧾 **Generated FO** - Open the XSL-FO that the stylesheet produced (read-only), and save it with **Save FO As**
+- ⏱️ **Timeouts and Cancel** - A stylesheet that loops forever or runs out of memory doesn't hang the app. Cancel a running generation, and set the timeout and memory limit in Settings.
+- 🔤 **FOP configuration** - A `fop.xconf` per workspace for custom fonts, PDF/A and more
+- 🔧 **Your own FOP or Java** - Use the bundled FOP 2.11 and JRE, or point the app at your own installs
+- 🗂️ **File explorer** - Create, rename, move and delete files and folders
+- 🔍 **Search** - Workspace-wide search with regex support
+- 💾 **Export** - Save the PDF, or open it in your default PDF viewer
+- 🛡️ **No lost edits** - The app asks before closing, switching workspaces or reloading a changed file over unsaved edits
 - 🔄 **Auto-updates** - Built-in update notifications and installation
 
 ## Download
@@ -49,7 +59,7 @@ The app talks to FOP through a small Java server, `assets/bundled/fop/server/Fop
 
 1. **Clone the repository:**
    ```bash
-   git clone <repository-url>
+   git clone https://github.com/bogdan-lefter09/fop-live-editor.git
    cd fop-live-editor
    ```
 
@@ -73,11 +83,12 @@ The app talks to FOP through a small Java server, `assets/bundled/fop/server/Fop
 
 ## Usage
 
-1. **Create/Open Workspace** - Click "New PDF Workspace" or open an existing folder
-2. **Edit Files** - Open files from the file explorer, edit with Monaco editor
-3. **Select Main Files** - Choose XML and XSL files from toolbar dropdowns
-4. **Generate PDF** - Click "Generate PDF" or enable auto-generate on save
-5. **File Operations** - Right-click in explorer to create/rename/delete files and folders
+1. **Create or open a workspace** - Click **New Workspace**, or use **File > Open Folder as Workspace**. A workspace is a folder with `xml/` and `xsl/` subfolders.
+2. **Edit files** - Open files from the file explorer and edit them in the editor
+3. **Select the XML and XSL** - Choose them in the toolbar dropdowns
+4. **Generate the PDF** - Click **Generate PDF**, or turn on **Auto-generate**
+5. **Fix problems** - Open the Output / Errors panel and click a problem to go to its line
+6. **File operations** - Right-click in the explorer to create, rename and delete files and folders
 
 ### FOP configuration (fonts, PDF/A, ...)
 
@@ -88,15 +99,40 @@ If the workspace folder contains a `fop.xconf`, FOP uses it for every PDF genera
 - Changes to `fop.xconf` apply on the next generation, without restarting the app. With auto-generate on, saving it (in the app or elsewhere) regenerates the PDF.
 - To use a configuration file somewhere else, set `fopConfigFile` in the workspace's `.fop-editor-workspace.json`. The path can be relative to the workspace or absolute, for example `"fopConfigFile": "config/print.xconf"`.
 
+## Troubleshooting
+
+**Every generation fails with "The FOP server stopped unexpectedly", followed by `Could not find or load main class FopServer` or a `NoClassDefFoundError` for `com/google/gson`**
+FopServer hasn't been compiled. Run `npm run build:fop-server`, then restart the app.
+
+**`npm run build:fop-server` can't find `javac`**
+Install a JDK 8 or newer and set `JAVA_HOME` (or `FOP_JAVA_HOME`) to its folder, or put its `bin` folder on `PATH`. A JRE is not enough.
+
+**A generation fails with "timed out" or "ran out of memory"**
+The FOP server is restarted automatically, so the next generation works. If the document really is that large, raise **Timeout (seconds)** or **Maximum memory (MB)** in Settings > PDF Generation. Both apply without restarting the app. If the stylesheet loops forever, fix the loop. You can stop a running generation with **Cancel**.
+
+**An image or other file referenced from the FO isn't found**
+Relative paths in the FO resolve against the workspace's `xsl/` folder, not the XML file. Set `<base>` in `fop.xconf` to change this.
+
+**A font isn't used, and there is a warning about it**
+FOP only knows the fonts that are registered in `fop.xconf`. See [FOP configuration](#fop-configuration-fonts-pdfa-) above.
+
+**A different FOP version or JRE chosen in Settings doesn't take effect**
+These take effect after the app restarts. The app offers to restart when you save the change.
+
+**The editor marks an error but the PDF generates**
+The marker comes from the XML check that runs as you type. It covers the file as it is in the editor, including unsaved edits, while generation uses the saved file.
+
 ## Project Structure
 
 ```
 fop-live-editor/
-├── assets/bundled/        # Bundled JRE + FOP (not in git)
+├── assets/bundled/        # Bundled JRE + FOP (not in git), and fop/server/FopServer.java
 ├── examples/              # Sample XML/XSL files (copied to new workspaces)
+├── scripts/               # build-fop-server.mjs
 ├── src/
-│   ├── main/              # Electron main process + FopServer.java
-│   └── renderer/          # React UI with Monaco editor
+│   ├── main/              # Electron main process
+│   └── renderer/          # React UI with the Monaco editor and the pdf.js preview
+├── tests/                 # Vitest (unit, components, integration) and Playwright (e2e)
 ├── release/               # Built installers (generated)
 └── package.json
 ```
@@ -113,6 +149,7 @@ fop-live-editor/
 
 - **Electron** + **React** + **Vite** + **TypeScript**
 - **Monaco Editor** - VS Code editor component
+- **pdf.js** - PDF preview
 - **Persistent FOP Server** - Custom Java server for fast PDF generation
 - **Eclipse Temurin JRE 8+** - Bundled Java runtime
 
@@ -140,7 +177,6 @@ This will create an installer in the `release/` folder.
 | `npm run test:unit` / `test:components` / `test:integration` | A single layer |
 | `npm run test:e2e` | Builds the app, then Playwright drives the real Electron app |
 
-Tests that need a real FOP (8 integration tests and 2 E2E tests) use the bundled setup in `assets/bundled/` (see setup above) and are skipped if it is missing. Override with `FOP_DIR`, `GSON_JAR` and `FOP_JAVA_HOME`/`JAVA_HOME`. They also need a JDK with `javac` (via `JAVA_HOME` or `FOP_JAVA_HOME`) to compile `FopServer.java`; the bundled JRE has no compiler.
+The integration tests and the E2E tests that generate PDFs need a real FOP. They use the bundled setup in `assets/bundled/` (see setup above) and are skipped if it is missing. Override with `FOP_DIR`, `GSON_JAR` and `FOP_JAVA_HOME`/`JAVA_HOME`. They also need a JDK with `javac` (via `JAVA_HOME` or `FOP_JAVA_HOME`) to compile `FopServer.java`; the bundled JRE has no compiler.
 
 To run every layer with nothing skipped: `.\tests\run-all.ps1 -JavaHome <JDK dir>` (fails early if FOP, gson or a JDK is missing).
-
