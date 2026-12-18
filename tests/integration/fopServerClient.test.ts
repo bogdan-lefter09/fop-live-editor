@@ -118,6 +118,24 @@ describe.skipIf(!usable)('FopServerClient with the real FopServer (integration)'
     expect((await invoice()).kind).toBe('response');
   });
 
+  it('reports a stack overflow while FOP renders deeply nested FO as an FO problem, with the FO to open', async () => {
+    // The stylesheet copies FO that is nested 2000 blocks deep: XSLT copes, FOP's layout overflows
+    const copy = xml('copy.xsl');
+    fs.writeFileSync(copy, '<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:template match="/"><xsl:copy-of select="."/></xsl:template></xsl:stylesheet>');
+    const deep = xml('deep.xml');
+    fs.writeFileSync(deep, '<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format"><fo:layout-master-set>' +
+      '<fo:simple-page-master master-name="A4" page-height="29.7cm" page-width="21cm"><fo:region-body/></fo:simple-page-master>' +
+      '</fo:layout-master-set><fo:page-sequence master-reference="A4"><fo:flow flow-name="xsl-region-body">' +
+      '<fo:block>'.repeat(2000) + 'x' + '</fo:block>'.repeat(2000) + '</fo:flow></fo:page-sequence></fo:root>');
+    const outcome = await generate(deep, copy);
+    expect(outcome.kind).toBe('response');
+    const response = (outcome as any).response;
+    expect(response.status).toBe('error');
+    expect(response.diagnostics).toEqual([expect.objectContaining({ severity: 'error', source: 'fo', message: expect.stringMatching(/nested too deeply/) })]);
+    expect(fs.existsSync(response.foPath)).toBe(true);
+    expect((await invoice()).kind).toBe('response');
+  });
+
   it('detects running out of memory, restarts the server, and the next generation works', async () => {
     const outcome = await generate(xml('items.xml'), xml('memory.xsl'));
     expect(outcome).toEqual({ kind: 'outOfMemory' });
