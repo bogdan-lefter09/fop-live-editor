@@ -27,7 +27,7 @@
     "pdf",
     "editor"
   ],
-  "author": "",
+  "author": "Bogdan-Marian Lefter",
   "license": "MIT",
   "devDependencies": {
     "@playwright/test": "^1.63.0",
@@ -44,7 +44,6 @@
     "dotenv": "^17.2.3",
     "electron": "^39.1.2",
     "electron-builder": "^24.9.1",
-    "electronmon": "^2.0.2",
     "jsdom": "^29.1.1",
     "typescript": "^5.3.3",
     "vite": "^7.2.2",
@@ -53,11 +52,7 @@
     "wait-on": "^9.0.3"
   },
   "dependencies": {
-    "@codemirror/lang-xml": "^6.0.2",
-    "@codemirror/state": "^6.4.0",
-    "@codemirror/view": "^6.23.0",
     "@monaco-editor/react": "^4.7.0",
-    "@uiw/react-codemirror": "^4.21.21",
     "chokidar": "^3.5.3",
     "electron-store": "^8.1.0",
     "electron-updater": "^6.6.2",
