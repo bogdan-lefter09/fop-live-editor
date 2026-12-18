@@ -484,11 +484,15 @@ public class FopServer {
         } catch (StackOverflowError e) {
             // Usually a template or function that calls itself without end. The stack unwinds,
             // so the server is fine and keeps running.
-            String message = "Stack overflow: the stylesheet probably calls a template or function recursively without end.";
-            diagnostics.add("error", "xslt", message, null, -1, -1);
+            // With the FO written in full, the overflow happened while FOP rendered it (deeply nested FO)
+            String message = foWritten
+                ? "Stack overflow while FOP rendered the FO: it is probably nested too deeply."
+                : "Stack overflow: the stylesheet probably calls a template or function recursively without end.";
+            diagnostics.add("error", foWritten ? "fo" : "xslt", message, null, -1, -1);
             Response response = new Response("error", "PDF generation failed: " + message, null);
             response.requestId = cmd.requestId;
             response.diagnostics = diagnostics.finish();
+            if (foWritten) response.foPath = foFile.getPath();
             sendResponse(response);
         } catch (OutOfMemoryError e) {
             // Unlike a stack overflow, this can leave the JVM in a bad state. The app restarts the server
@@ -506,6 +510,8 @@ public class FopServer {
             response.stackTrace = getStackTrace(t);
             response.requestId = cmd.requestId;
             response.diagnostics = diagnostics.finish();
+            // Usually an older FOP failing in step 2, on a complete FO, which is then the thing to look at
+            if (foWritten) response.foPath = foFile.getPath();
             sendResponse(response);
         } finally {
             // The factory is shared; don't keep this request's listener on it
