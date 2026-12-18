@@ -41,6 +41,10 @@ Download Apache FOP 2.11 binary distribution from [Apache FOP Downloads](https:/
   - `assets/bundled/fop/build/fop-2.11.jar`
   - `assets/bundled/fop/lib/` (containing dependency JARs)
 
+### 3. A JDK, to build FopServer
+
+The app talks to FOP through a small Java server, `assets/bundled/fop/server/FopServer.java`, which has to be compiled once (see Setup). That needs a JDK 8 or newer (the JRE above has no compiler), found through `JAVA_HOME`, `FOP_JAVA_HOME` or `javac` on `PATH`. The server is always compiled for Java 8, so it runs on the bundled JRE whichever JDK compiles it.
+
 ## Setup
 
 1. **Clone the repository:**
@@ -56,7 +60,13 @@ Download Apache FOP 2.11 binary distribution from [Apache FOP Downloads](https:/
 
 3. **Set up bundled resources** (see Prerequisites above)
 
-4. **Run in development mode:**
+4. **Build FopServer:**
+   ```bash
+   npm run build:fop-server
+   ```
+   This downloads `gson-2.10.1.jar` from Maven Central into `assets/bundled/fop/server/` if it isn't there (and checks its SHA-256), then compiles the `FopServer*.class` files next to it. Without them, PDF generation fails. Run it again after changing `FopServer.java`. `npm run package` runs it for you.
+
+5. **Run in development mode:**
    ```bash
    npm run dev
    ```
@@ -95,6 +105,7 @@ fop-live-editor/
 
 - `npm run dev` - Start development server with hot reload
 - `npm run build` - Build for production
+- `npm run build:fop-server` - Compile `FopServer.java` (and download gson if it's missing)
 - `npm run package` - Package the app for Windows (creates installer)
 - `npm run preview` - Preview production build
 
