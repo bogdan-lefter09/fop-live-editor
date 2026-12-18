@@ -1394,6 +1394,7 @@ function AppContent() {
                 <PdfViewer
                   key={`pdf-panel-${workspace.id}`}
                   pdfUrl={pdf?.url}
+                  pdfPath={pdf?.path}
                   workspaceName={workspace.name}
                   failed={generationResults.get(workspace.id)?.failed ?? false}
                   source={pdf && { xmlFile: pdf.xmlFile, xslFile: pdf.xslFile }}

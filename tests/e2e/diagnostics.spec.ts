@@ -73,7 +73,7 @@ test.describe('errors and warnings at their file and line (needs real FOP)', () 
     // After fixing the stylesheet, the next generation clears the problems and the markers
     fs.writeFileSync(path.join(ws, 'xsl', 'doc.xsl'), FIXED);
     await generate(l);
-    await expect(l.page.locator('iframe[title="PDF Preview - ws"]')).toBeVisible({ timeout: 60_000 });
+    await expect(l.page.locator('[aria-label="PDF Preview - ws"]')).toBeVisible({ timeout: 60_000 });
     await expect(problems(l)).toHaveCount(0);
     await expect.poll(() => markers(l)).toEqual([]);
     await l.close();
@@ -131,7 +131,7 @@ test.describe('errors and warnings at their file and line (needs real FOP)', () 
     const { l, ws } = await setUp();
     fs.writeFileSync(path.join(ws, 'xsl', 'doc.xsl'), WARNING);
     await generate(l);
-    await expect(l.page.locator('iframe[title="PDF Preview - ws"]')).toBeVisible({ timeout: 60_000 });
+    await expect(l.page.locator('[aria-label="PDF Preview - ws"]')).toBeVisible({ timeout: 60_000 });
     // A successful generation doesn't pop the panel open; the toggle shows the count
     await l.page.getByRole('button', { name: 'Show Output / Errors (1 warning)' }).click();
     await expect(problems(l).getByRole('listitem')).toHaveCount(1);

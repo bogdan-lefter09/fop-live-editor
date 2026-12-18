@@ -1,5 +1,10 @@
+import { PdfJsViewer } from './PdfJsViewer';
+
 interface PdfViewerProps {
+  // Changes with every generation (file URL with a timestamp); undefined while there is no PDF
   pdfUrl: string | undefined;
+  // The generated preview file
+  pdfPath?: string;
   workspaceName: string;
   // Whether the last generation for this workspace failed
   failed: boolean;
@@ -12,7 +17,7 @@ interface PdfViewerProps {
 // "xml/sub/invoice.xml" -> "sub/invoice.xml", as in the toolbar's file lists
 const displayName = (file: string) => file.replace(/^(xml|xsl)\//, '');
 
-export const PdfViewer = ({ pdfUrl, workspaceName, failed, source, selectionChanged }: PdfViewerProps) => {
+export const PdfViewer = ({ pdfUrl, pdfPath, workspaceName, failed, source, selectionChanged }: PdfViewerProps) => {
   return (
     <div className="right-panel">
       {pdfUrl && source && (
@@ -28,13 +33,8 @@ export const PdfViewer = ({ pdfUrl, workspaceName, failed, source, selectionChan
         </div>
       )}
       <div className="pdf-viewer">
-        {pdfUrl ? (
-          <iframe
-            key={pdfUrl}
-            src={pdfUrl}
-            style={{ width: '100%', height: '100%', border: 'none' }}
-            title={`PDF Preview - ${workspaceName}`}
-          />
+        {pdfUrl && pdfPath ? (
+          <PdfJsViewer pdfPath={pdfPath} pdfUrl={pdfUrl} label={`PDF Preview - ${workspaceName}`} />
         ) : (
           <div className="pdf-placeholder">
             {failed ? (

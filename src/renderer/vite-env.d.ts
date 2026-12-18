@@ -23,7 +23,9 @@ declare global {
       // pdfPath is a generated preview; xmlFile (the XML it came from) names the PDF.
       // savePdfAs resolves to null if the user cancelled the save dialog.
       savePdfAs: (workspacePath: string, pdfPath: string, xmlFile: string) => Promise<{ filePath: string } | null>;
-      // Same for a generated FO file (a generate result's foPath)
+      // The bytes of a generated preview PDF, for the viewer. Only accepts this app instance's previews.
+      readPreviewPdf: (pdfPath: string) => Promise<Uint8Array>;
+      // Same as savePdfAs for a generated FO file (a generate result's foPath)
       saveFoAs: (workspacePath: string, foPath: string, xmlFile: string) => Promise<{ filePath: string } | null>;
       openPdfExternally: (pdfPath: string, xmlFile: string) => Promise<{ filePath: string }>;
       onGenerationLog: (callback: (log: string) => void) => (() => void);
