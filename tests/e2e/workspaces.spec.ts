@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import fs from 'fs';
 import path from 'path';
-import { createWorkspaceViaUi, explorerItem, launchApp, removeTempDirs, tmpDir } from '../helpers/electronApp';
+import { createWorkspaceViaUi, explorerItem, launchApp, Launched, removeTempDirs, tmpDir } from '../helpers/electronApp';
 
 test.afterAll(removeTempDirs);
 
@@ -47,6 +47,34 @@ test.describe('workspaces', () => {
     await expect(l.page.getByRole('button', { name: 'New Workspace' })).toBeVisible();
     await expect(l.page.locator('.workspace-name:visible')).toHaveCount(0);
     await l.close();
+  });
+
+  test('each folder picker opens where it was last used, also after a restart', async () => {
+    const parents = { selectFolder: tmpDir('fop-e2e-ws-'), selectFopDirectory: tmpDir('fop-e2e-fop-'), selectJreDirectory: tmpDir('fop-e2e-jre-') };
+    type Picker = keyof typeof parents;
+    const pickers = Object.keys(parents) as Picker[];
+    // Opens the picker, "picks" the folder (null cancels) and returns the folder that the dialog started in
+    const pick = (l: Launched, picker: Picker, folder: string | null) =>
+      l.app.evaluate(({ dialog }, f) => {
+        dialog.showOpenDialog = (async (options: any) => {
+          (globalThis as any).startFolder = options.defaultPath ?? null;
+          return { canceled: f === null, filePaths: f === null ? [] : [f] };
+        }) as any;
+      }, folder)
+        .then(() => l.page.evaluate(p => (window as any).electronAPI[p](), picker))
+        .then(() => l.app.evaluate(() => (globalThis as any).startFolder));
+
+    const l1 = await launchApp();
+    for (const p of pickers) expect(await pick(l1, p, path.join(parents[p], 'picked'))).toBeNull();
+    for (const p of pickers) expect(await pick(l1, p, null)).toBe(parents[p]);
+    await l1.close();
+
+    const l2 = await launchApp({ userData: l1.userData });
+    for (const p of pickers) expect(await pick(l2, p, null)).toBe(parents[p]);
+    // A folder that is gone isn't used
+    fs.rmSync(parents.selectFolder, { recursive: true });
+    expect(await pick(l2, 'selectFolder', null)).toBeNull();
+    await l2.close();
   });
 
   test('supports multiple workspaces in tabs and closing them', async () => {
