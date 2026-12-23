@@ -14,7 +14,7 @@ FOP Live Editor is a Windows x64 Electron app for editing XML/XSL-FO files and p
 
 ### Bundled Java resources
 
-`assets/bundled/` holds the JRE and FOP 2.11 and is gitignored, except for `fop/server/FopServer.java`. See the README for JRE and FOP setup. `fop/server/` also needs `gson-2.10.1.jar` and the compiled `FopServer*.class` files; without them PDF generation fails.
+`assets/bundled/` holds the JRE and FOP 2.12 and is gitignored, except for `fop/server/FopServer.java`. See the README for JRE and FOP setup. `fop/server/` also needs `gson-2.10.1.jar` and the compiled `FopServer*.class` files; without them PDF generation fails.
 
 The app runs the `.class` files, so recompile after editing `FopServer.java` with `npm run build:fop-server` (`scripts/build-fop-server.mjs`). It downloads gson if it's missing, finds `javac` through `FOP_JAVA_HOME`, `JAVA_HOME` or `PATH`, and compiles for Java 8, because the bundled JRE is Java 8. `npm run package` runs it first.
 

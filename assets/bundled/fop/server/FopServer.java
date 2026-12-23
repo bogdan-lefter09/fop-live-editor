@@ -117,8 +117,8 @@ public class FopServer {
         }
         try {
             // FOP 2.x: relative URIs resolve against this base URI
-            return FopFactory.newInstance(baseDir.toURI());
-        } catch (NoSuchMethodError e1) {
+            return build(new FopFactoryBuilder(baseDir.toURI()));
+        } catch (LinkageError e1) {
             // Pre-2.0 FOP: parameterless newInstance, base URL is set on each user agent instead.
             // Called through reflection because that method doesn't exist in the FOP we compile against.
             try {
@@ -142,12 +142,26 @@ public class FopServer {
         try {
             byte[] config = resolveConfigPaths(configFile);
             FopConfParser parser = new FopConfParser(new ByteArrayInputStream(config), baseDir.toURI());
-            return parser.getFopFactoryBuilder().build();
+            return build(parser.getFopFactoryBuilder());
         } catch (ConfigException e) {
             throw e;
         } catch (Exception e) {
             throw new ConfigException(configFile, e);
         }
+    }
+
+    /**
+     * Builds a factory without FOP 2.12's image object cache. That cache would keep showing an image
+     * that has changed on disk, and unlike the cache that clearImageCache empties, it can't be cleared.
+     * Called through reflection because older versions don't have setImageCache.
+     */
+    private static FopFactory build(FopFactoryBuilder builder) {
+        try {
+            FopFactoryBuilder.class.getMethod("setImageCache", boolean.class).invoke(builder, false);
+        } catch (Exception e) {
+            // Before FOP 2.12: there is no such cache
+        }
+        return builder.build();
     }
 
     /**

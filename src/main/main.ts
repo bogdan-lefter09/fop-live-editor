@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, Menu, shell, SaveDialogOptions } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, Menu, shell, OpenDialogOptions, SaveDialogOptions } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import { autoUpdater } from 'electron-updater';
@@ -29,6 +29,8 @@ const store = new Store({
     skipDeleteConfirm: false,
     // Last Save PDF As folder per workspace (see pdfExport.workspaceKey)
     pdfExportFolders: {} as Record<string, string>,
+    // Where each folder picker opens next (see pickFolder)
+    lastPickedFolders: {} as Record<string, string>,
     fopConfig: {
       useBundled: true,
       customFopPath: null
@@ -388,7 +390,6 @@ function getFopPaths() {
     // Use custom FOP installation with (possibly custom) Java and bundled server
     return {
       javaExe,
-      fopJar: path.join(fopConfig.customFopPath, 'build/fop-2.11.jar'),
       fopDir: fopConfig.customFopPath,
       serverDir: path.join(bundledResourcesPath, 'fop/server'), // Always use bundled server
     };
@@ -397,7 +398,6 @@ function getFopPaths() {
   // Use bundled FOP installation
   return {
     javaExe,
-    fopJar: path.join(bundledResourcesPath, 'fop/build/fop-2.11.jar'),
     fopDir: path.join(bundledResourcesPath, 'fop'),
     serverDir: path.join(bundledResourcesPath, 'fop/server'),
   };
@@ -406,18 +406,26 @@ function getFopPaths() {
 // IPC handlers
 ipcMain.handle('ping', () => 'pong');
 
+// Shows a folder picker that opens where the last folder was picked. Without a defaultPath, Electron
+// opens it in Downloads each time. Resolves to null if the dialog was cancelled.
+async function pickFolder(kind: 'workspace' | 'fop' | 'jre', title?: string): Promise<string | null> {
+  const lastFolders = store.get('lastPickedFolders', {}) as Record<string, string>;
+  const lastFolder = lastFolders[kind];
+  const options: OpenDialogOptions = { properties: ['openDirectory'] };
+  if (title) options.title = title;
+  if (lastFolder && fs.existsSync(lastFolder)) options.defaultPath = lastFolder;
+
+  const result = await dialog.showOpenDialog(options);
+  if (result.canceled || result.filePaths.length === 0) return null;
+
+  const picked = result.filePaths[0];
+  // The parent, so that the picked folder and the ones next to it are listed
+  store.set('lastPickedFolders', { ...lastFolders, [kind]: path.dirname(picked) });
+  return picked;
+}
+
 // Folder selection
-ipcMain.handle('select-folder', async () => {
-  const result = await dialog.showOpenDialog({
-    properties: ['openDirectory']
-  });
-
-  if (result.canceled || result.filePaths.length === 0) {
-    return null;
-  }
-
-  return result.filePaths[0];
-});
+ipcMain.handle('select-folder', () => pickFolder('workspace'));
 
 // Get files from directory (recursively)
 ipcMain.handle('get-files', async (_event, folderPath: string, extension: string) => {
@@ -974,16 +982,8 @@ ipcMain.handle('validate-fop-directory', async (_event, fopPath: string) => {
 const validateFopDirectory = async (fopPath: string) => ops.validateFopDirectory(fopPath);
 
 ipcMain.handle('select-fop-directory', async () => {
-  const result = await dialog.showOpenDialog({
-    properties: ['openDirectory'],
-    title: 'Select FOP Directory'
-  });
-
-  if (result.canceled || result.filePaths.length === 0) {
-    return null;
-  }
-
-  const selectedPath = result.filePaths[0];
+  const selectedPath = await pickFolder('fop', 'Select FOP Directory');
+  if (!selectedPath) return null;
   
   // Validate the selected directory
   const validation = await validateFopDirectory(selectedPath);
@@ -1020,16 +1020,8 @@ ipcMain.handle('validate-jre-directory', async (_event, jrePath: string) => {
 const validateJreDirectory = async (jrePath: string) => ops.validateJreDirectory(jrePath);
 
 ipcMain.handle('select-jre-directory', async () => {
-  const result = await dialog.showOpenDialog({
-    properties: ['openDirectory'],
-    title: 'Select JRE Directory'
-  });
-
-  if (result.canceled || result.filePaths.length === 0) {
-    return null;
-  }
-
-  const selectedPath = result.filePaths[0];
+  const selectedPath = await pickFolder('jre', 'Select JRE Directory');
+  if (!selectedPath) return null;
   const validation = await validateJreDirectory(selectedPath);
 
   return {
