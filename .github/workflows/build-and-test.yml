@@ -1,0 +1,78 @@
+name: Build and test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a PR cancels the run of the previous one. Runs on main always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  FOP_ZIP: fop-2.11-bin.zip
+  FOP_URL: https://archive.apache.org/dist/xmlgraphics/fop/binaries/fop-2.11-bin.zip
+  FOP_SHA512: 4b2fc0819a63020154332b068dbbe2834c1b298a18d6c6e068b1f778105b94ad0354243ac2e72fc316f7ea670b4754cf61561a2ac8594cb820fc3a512ce20b47
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      # Java 8, like the bundled JRE. Sets JAVA_HOME, which the build script and the tests use.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 8
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Cache the FOP download
+        uses: actions/cache@v6
+        with:
+          path: .fop-download
+          key: ${{ env.FOP_SHA512 }}
+
+      - name: Set up Apache FOP
+        run: |
+          $zip = ".fop-download/$env:FOP_ZIP"
+          if (-not (Test-Path $zip)) {
+            New-Item -ItemType Directory -Force .fop-download | Out-Null
+            Invoke-WebRequest $env:FOP_URL -OutFile $zip -MaximumRetryCount 3 -RetryIntervalSec 10
+          }
+          if ((Get-FileHash $zip -Algorithm SHA512).Hash -ne $env:FOP_SHA512) {
+            Remove-Item $zip
+            throw "$zip doesn't match the expected SHA-512"
+          }
+          $extracted = Join-Path $env:RUNNER_TEMP 'fop'
+          Expand-Archive $zip $extracted
+          Copy-Item "$extracted/fop-2.11/fop/*" assets/bundled/fop -Recurse -Force
+
+      # Fails if FOP, gson or the JDK is missing. Without this, the tests that need them would be skipped.
+      - name: Build FopServer
+        run: npm run build:fop-server
+
+      - name: Type-check and build
+        run: npm run build
+
+      - name: Unit, component and integration tests
+        run: npm test
+
+      # Not `npm run test:e2e`, which would build again
+      - name: E2E tests
+        run: npx playwright test

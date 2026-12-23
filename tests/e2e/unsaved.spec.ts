@@ -132,7 +132,12 @@ test('a change on disk to an edited file asks before replacing the edits', async
   // New workspaces have auto-generate on, which runs the file watcher
   await editA(l);
 
-  fs.writeFileSync(path.join(ws, 'xml', 'a.xml'), '<a>\n  changed outside\n</a>\n');
+  // a.xml is only just created: the watcher can still be starting, or report this write as part of
+  // the file being added. So write again if nothing happens.
+  await expect(async () => {
+    fs.writeFileSync(path.join(ws, 'xml', 'a.xml'), '<a>\n  changed outside\n</a>\n');
+    await expect(dialog(l, 'File changed on disk')).toBeVisible({ timeout: 5000 });
+  }).toPass({ timeout: 30_000 });
   await dialog(l, 'File changed on disk').getByRole('button', { name: 'Keep My Changes' }).click();
   await expect(l.page.locator('.monaco-editor .view-line').nth(1)).toContainText('first file EDITED');
   await expect(tab(l, 'a.xml').locator('.dirty-indicator')).toBeVisible();
