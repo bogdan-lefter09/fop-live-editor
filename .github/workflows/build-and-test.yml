@@ -15,9 +15,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  FOP_ZIP: fop-2.11-bin.zip
-  FOP_URL: https://archive.apache.org/dist/xmlgraphics/fop/binaries/fop-2.11-bin.zip
-  FOP_SHA512: 4b2fc0819a63020154332b068dbbe2834c1b298a18d6c6e068b1f778105b94ad0354243ac2e72fc316f7ea670b4754cf61561a2ac8594cb820fc3a512ce20b47
+  FOP_ZIP: fop-2.12-bin.zip
+  FOP_URL: https://archive.apache.org/dist/xmlgraphics/fop/binaries/fop-2.12-bin.zip
+  FOP_SHA512: 4cedd514eba6779d70d1431cbb20ff93b4661b5dc7122605bd7397e3745c0ce343c911a89b5eabd5a5a49b1775019bcabe1be532476a4c3fa1a0051f4de3b907
 
 jobs:
   test:
@@ -65,7 +65,7 @@ jobs:
           }
           $extracted = Join-Path $env:RUNNER_TEMP 'fop'
           Expand-Archive $zip $extracted
-          Copy-Item "$extracted/fop-2.11/fop/*" assets/bundled/fop -Recurse -Force
+          Copy-Item "$extracted/fop-2.12/fop/*" assets/bundled/fop -Recurse -Force
 
       # Fails if FOP, gson or the JDK is missing. Without this, the tests that need them would be skipped.
       - name: Build FopServer

@@ -290,7 +290,7 @@ export const EXAMPLE_FOP_CONFIG = `<?xml version="1.0" encoding="UTF-8"?>
   Relative paths in this file resolve against this file's folder. Relative paths in the FO
   (fo:external-graphic and so on) resolve against the xsl/ folder unless <base> is set.
 
-  Reference: https://xmlgraphics.apache.org/fop/2.11/configuration.html
+  Reference: https://xmlgraphics.apache.org/fop/2.12/configuration.html
 -->
 <fop version="1.0">
   <renderers>

@@ -18,7 +18,7 @@ A desktop application for editing and previewing XSL-FO transformations in real-
 - 🧾 **Generated FO** - Open the XSL-FO that the stylesheet produced (read-only), and save it with **Save FO As**
 - ⏱️ **Timeouts and Cancel** - A stylesheet that loops forever or runs out of memory doesn't hang the app. Cancel a running generation, and set the timeout and memory limit in Settings.
 - 🔤 **FOP configuration** - A `fop.xconf` per workspace for custom fonts, PDF/A and more
-- 🔧 **Your own FOP or Java** - Use the bundled FOP 2.11 and JRE, or point the app at your own installs
+- 🔧 **Your own FOP or Java** - Use the bundled FOP 2.12 and JRE, or point the app at your own installs
 - 🗂️ **File explorer** - Create, rename, move and delete files and folders
 - 🔍 **Search** - Workspace-wide search with regex support
 - 💾 **Export** - Save the PDF, or open it in your default PDF viewer
@@ -43,12 +43,13 @@ Download Eclipse Temurin JRE 8+ for Windows x64 from [Adoptium](https://adoptium
 
 ### 2. Apache FOP
 
-Download Apache FOP 2.11 binary distribution from [Apache FOP Downloads](https://xmlgraphics.apache.org/fop/download.html):
+Download Apache FOP 2.12 binary distribution from [Apache FOP Downloads](https://xmlgraphics.apache.org/fop/download.html):
 - Download the binary distribution (not source)
 - Extract the downloaded archive
-- Copy the contents of `fop-2.11/fop/` to: `assets/bundled/fop/`
+- If you have an older version there, delete `assets/bundled/fop/build/` and `assets/bundled/fop/lib/` first: the app loads every JAR in them
+- Copy the contents of `fop-2.12/fop/` to: `assets/bundled/fop/`
 - Verify the structure:
-  - `assets/bundled/fop/build/fop-2.11.jar`
+  - `assets/bundled/fop/build/fop-2.12.jar`
   - `assets/bundled/fop/lib/` (containing dependency JARs)
 
 ### 3. A JDK, to build FopServer
@@ -92,7 +93,7 @@ The app talks to FOP through a small Java server, `assets/bundled/fop/server/Fop
 
 ### FOP configuration (fonts, PDF/A, ...)
 
-If the workspace folder contains a `fop.xconf`, FOP uses it for every PDF generated in that workspace. Use it to register custom fonts, produce PDF/A or PDF/UA, or set the target resolution. See the [FOP configuration reference](https://xmlgraphics.apache.org/fop/2.11/configuration.html). New workspaces get a commented example that shows how to register a font folder. To edit it in the app, use **File > Open FOP Configuration**, which writes the example first if the workspace has no configuration yet.
+If the workspace folder contains a `fop.xconf`, FOP uses it for every PDF generated in that workspace. Use it to register custom fonts, produce PDF/A or PDF/UA, or set the target resolution. See the [FOP configuration reference](https://xmlgraphics.apache.org/fop/2.12/configuration.html). New workspaces get a commented example that shows how to register a font folder. To edit it in the app, use **File > Open FOP Configuration**, which writes the example first if the workspace has no configuration yet.
 
 - Relative paths in `fop.xconf` (`<base>`, `<font-base>`, `<hyphenation-base>`, font `<directory>`, `embed-url` and the renderer's `<output-profile>` ICC profile) resolve against the folder that contains `fop.xconf`.
 - Relative paths in the FO, such as `fo:external-graphic` images, still resolve against the `xsl/` folder, unless `fop.xconf` sets `<base>`.

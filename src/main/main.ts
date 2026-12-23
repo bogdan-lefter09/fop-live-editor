@@ -388,7 +388,6 @@ function getFopPaths() {
     // Use custom FOP installation with (possibly custom) Java and bundled server
     return {
       javaExe,
-      fopJar: path.join(fopConfig.customFopPath, 'build/fop-2.11.jar'),
       fopDir: fopConfig.customFopPath,
       serverDir: path.join(bundledResourcesPath, 'fop/server'), // Always use bundled server
     };
@@ -397,7 +396,6 @@ function getFopPaths() {
   // Use bundled FOP installation
   return {
     javaExe,
-    fopJar: path.join(bundledResourcesPath, 'fop/build/fop-2.11.jar'),
     fopDir: path.join(bundledResourcesPath, 'fop'),
     serverDir: path.join(bundledResourcesPath, 'fop/server'),
   };
