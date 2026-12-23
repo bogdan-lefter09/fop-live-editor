@@ -42,6 +42,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # npm ci doesn't download the Electron binary, and the first E2E test shouldn't have to wait for it
+      - name: Download Electron
+        run: npx install-electron
+
       - name: Cache the FOP download
         uses: actions/cache@v6
         with:
@@ -76,3 +80,7 @@ jobs:
       # Not `npm run test:e2e`, which would build again
       - name: E2E tests
         run: npx playwright test
+
+      # Checks that electron-builder and its dependencies still work. Publishes nothing.
+      - name: Package the installer and ZIP
+        run: npx electron-builder --win --x64 --publish never

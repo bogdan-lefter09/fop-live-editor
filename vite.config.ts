@@ -1,9 +1,22 @@
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
 
+// Monaco ships its own copy of DOMPurify, which `npm audit` can't see and npm overrides don't reach.
+// The build uses the patched package instead.
+function monacoDompurify(): Plugin {
+  return {
+    name: 'monaco-dompurify',
+    enforce: 'pre',
+    async resolveId(source, importer) {
+      if (source !== './dompurify/dompurify.js' || !importer?.includes('monaco-editor')) return null
+      return this.resolve('dompurify', importer, { skipSelf: true })
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), monacoDompurify()],
   base: './',
   build: {
     outDir: 'dist',
