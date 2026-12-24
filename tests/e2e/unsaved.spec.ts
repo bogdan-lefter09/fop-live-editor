@@ -126,6 +126,30 @@ test('closing the window without unsaved edits closes right away', async () => {
   await exited;
 });
 
+test('Ctrl+R does not reload the window, which would drop unsaved edits', async () => {
+  const l = await launchApp();
+  await openWorkspace(l);
+  await editA(l);
+
+  let reloaded = false;
+  l.page.on('domcontentloaded', () => { reloaded = true; });
+  // Playwright's key presses go to the page and never reach the menu, so check the menu itself too
+  const reloadItems = await l.app.evaluate(({ BrowserWindow, Menu }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    const items = Menu.getApplicationMenu()!.items
+      .flatMap(menu => menu.submenu?.items ?? [])
+      .filter(item => ['reload', 'forcereload'].includes(String(item.role).toLowerCase()));
+    items.forEach(item => item.click(undefined, win, win.webContents));
+    return items.length;
+  });
+  await l.page.keyboard.press('Control+R');
+  await l.page.waitForTimeout(1000);
+  expect(reloaded).toBe(false);
+  await expect(tab(l, 'a.xml').locator('.dirty-indicator')).toBeVisible();
+  expect(reloadItems).toBe(0);
+  await l.close();
+});
+
 test('a change on disk to an edited file asks before replacing the edits', async () => {
   const l = await launchApp();
   const ws = await openWorkspace(l);

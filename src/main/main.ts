@@ -239,8 +239,8 @@ function createApplicationMenu() {
     {
       label: 'View',
       submenu: [
-        { role: 'reload' },
-        { role: 'forceReload' },
+        // Reloading drops unsaved edits without asking, so only development has it
+        ...(isDev && !isE2E ? [{ role: 'reload' }, { role: 'forceReload' }] : []),
         { role: 'toggleDevTools' },
         { type: 'separator' },
         { role: 'resetZoom' },
