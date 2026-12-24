@@ -199,6 +199,15 @@ describe('searchWorkspace', () => {
     expect(ops.searchWorkspace(ws, 'hello', opts).results[0].matches).toHaveLength(2);
   });
 
+  it("searches in the file's own encoding, and still searches a file with invalid bytes", () => {
+    const ws = makeWorkspace();
+    write(ws, 'xml/a.xml', '');
+    fs.writeFileSync(path.join(ws, 'xml', 'a.xml'), '<?xml version="1.0" encoding="ISO-8859-1"?><a>Müller</a>', 'latin1');
+    fs.writeFileSync(path.join(ws, 'xml', 'b.xml'), '<b>Müller invoice</b>', 'latin1');
+    expect(ops.searchWorkspace(ws, 'Müller', opts).results.map(r => r.file)).toEqual(['xml/a.xml']);
+    expect(ops.searchWorkspace(ws, 'invoice', opts).results.map(r => r.file)).toEqual(['xml/b.xml']);
+  });
+
   it('treats the query literally unless regex mode is on', () => {
     const ws = makeWorkspace();
     write(ws, 'xml/a.xml', 'a.c abc');

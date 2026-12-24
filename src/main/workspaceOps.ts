@@ -1,5 +1,6 @@
 import path from 'path';
 import fs from 'fs';
+import { decodeXml } from './xmlEncoding';
 
 // Pure filesystem logic for workspaces. No Electron imports so it can be unit tested in plain Node.
 
@@ -517,12 +518,22 @@ export function buildSearchPattern(query: string, options: SearchOptions): RegEx
   return new RegExp(escapeRegExp(query), flags);
 }
 
+// A file the editor refuses to open can still be searched
+function readForSearch(filePath: string): string {
+  const data = fs.readFileSync(filePath);
+  try {
+    return decodeXml(data);
+  } catch {
+    return data.toString('utf-8');
+  }
+}
+
 export function searchWorkspace(workspacePath: string, searchQuery: string, options: SearchOptions) {
   const results: SearchFileResult[] = [];
 
   const searchFile = (filePath: string, relativePath: string) => {
     try {
-      const lines = fs.readFileSync(filePath, 'utf-8').split('\n');
+      const lines = readForSearch(filePath).split('\n');
       const pattern = buildSearchPattern(searchQuery, options);
       const fileMatches: SearchMatch[] = [];
 

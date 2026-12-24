@@ -9,6 +9,7 @@ import * as pdfOutput from './pdfOutput';
 import * as pdfExport from './pdfExport';
 import { FopServerClient, GenerateOutcome } from './fopServer';
 import * as generationSettings from './generationSettings';
+import { decodeXml, encodeXml } from './xmlEncoding';
 
 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
 
@@ -444,8 +445,7 @@ ipcMain.handle('read-file', async (_event, filePath: string) => {
       throw new Error('File not found');
     }
 
-    const content = fs.readFileSync(filePath, 'utf-8');
-    return content;
+    return decodeXml(fs.readFileSync(filePath));
   } catch (error) {
     console.error('Error reading file:', error);
     throw error;
@@ -459,7 +459,9 @@ ipcMain.handle('save-file', async (_event, filePath: string, content: string) =>
       throw new Error('File path is required');
     }
 
-    fs.writeFileSync(filePath, content, 'utf-8');
+    // Encoded first, so a character that can't be saved leaves the file as it was
+    const data = encodeXml(content, fs.existsSync(filePath) ? fs.readFileSync(filePath) : null);
+    fs.writeFileSync(filePath, data);
     return { success: true };
   } catch (error) {
     console.error('Error saving file:', error);

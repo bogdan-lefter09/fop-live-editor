@@ -48,6 +48,10 @@ The renderer has no Node access. Adding or changing an IPC call means editing th
 
 `xmlEditing.ts` holds the editor's XML logic as pure functions: the well-formedness check (`saxes`), Format Document, and the tag lookups for auto-closing and linked renaming. `xmlLanguage.ts` connects them to Monaco. The formatter only changes whitespace that can't affect the output: it never adds or removes line breaks outside XSLT stylesheets and keeps mixed content as it is. Keep it that way.
 
+### File encodings
+
+`src/main/xmlEncoding.ts` reads and saves files in the encoding of their byte order mark or XML declaration, and refuses anything that wouldn't survive the round trip. Read and write the user's XML through it, never as plain UTF-8.
+
 ### Paths
 
 A workspace is a folder with `xml/` and `xsl/` subfolders. Workspace-relative paths use forward slashes (`xsl/common/layout.xsl`), while open files use absolute Windows paths with backslashes. Normalize separators and case before comparing them.

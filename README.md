@@ -117,6 +117,9 @@ Relative paths in the FO resolve against the workspace's `xsl/` folder, not the 
 **A font isn't used, and there is a warning about it**
 FOP only knows the fonts that are registered in `fop.xconf`. See [FOP configuration](#fop-configuration-fonts-pdfa-) above.
 
+**A file doesn't open or save because of its encoding**
+The app keeps each file in the encoding given in its XML declaration (UTF-8 if there is none). If the file's content doesn't match, correct the declaration or convert the file in another editor. If a character doesn't exist in that encoding, write it as a character reference (`&#8364;` for €), or change the declaration to `encoding="UTF-8"`, which converts the file when you save it.
+
 **A different FOP version or JRE chosen in Settings doesn't take effect**
 These take effect after the app restarts. The app offers to restart when you save the change.
 

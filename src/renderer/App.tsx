@@ -22,6 +22,10 @@ import './App.css';
 /** Absolute Windows path (C:\..., C:/..., \\server\...) rather than a workspace-relative one */
 const isAbsolutePath = (p: string) => /^([a-z]:)?[\\/]/i.test(p);
 
+/** The message of an error thrown by an IPC handler, without the prefix Electron adds to it */
+const ipcErrorMessage = (error: unknown) =>
+  String(error).replace(/^Error: Error invoking remote method '[^']*': (Error: )?/, '');
+
 // Shared empty list, so components that depend on the diagnostics don't re-run for a new [] each render
 const NO_DIAGNOSTICS: Diagnostic[] = [];
 
@@ -179,7 +183,7 @@ function AppContent() {
         await window.electronAPI.saveFile(file.path, content);
       } catch (error) {
         console.error('Error saving file:', error);
-        showToast(`Failed to save "${file.name}": ${error}`, 'error');
+        showToast(`Failed to save "${file.name}": ${ipcErrorMessage(error)}`, 'error');
         return false;
       }
       // The saved text is now the file's content; it's still dirty only if it was edited during the save
@@ -330,6 +334,7 @@ function AppContent() {
         : f));
     } catch (error) {
       console.error('Failed to reload file:', error);
+      showToast(`Failed to reload "${file.name}": ${ipcErrorMessage(error)}`, 'error');
     }
   };
 
@@ -816,7 +821,7 @@ function AppContent() {
       if (line !== undefined) setPendingHighlight({ line, column, matchLength });
     } catch (error) {
       console.error('Error loading file:', error);
-      alert(`Failed to load file: ${error}`);
+      alert(`Failed to load file: ${ipcErrorMessage(error)}`);
     }
   };
 
