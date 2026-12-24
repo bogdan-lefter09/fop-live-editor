@@ -132,7 +132,7 @@ The marker comes from the XML check that runs as you type. It covers the file as
 fop-live-editor/
 ├── assets/bundled/        # Bundled JRE + FOP (not in git), and fop/server/FopServer.java
 ├── examples/              # Sample XML/XSL files (copied to new workspaces)
-├── scripts/               # build-fop-server.mjs
+├── scripts/               # build-fop-server.mjs, release-notes.mjs
 ├── src/
 │   ├── main/              # Electron main process
 │   └── renderer/          # React UI with the Monaco editor and the pdf.js preview
@@ -166,6 +166,13 @@ npm run package
 ```
 
 This will create an installer in the `release/` folder.
+
+## Releasing
+
+1. Merge a PR into `main` that raises the version (`npm version <version> --no-git-tag-version`) and adds its section to `CHANGELOG.md`. That section becomes the release notes.
+2. On GitHub, open **Actions > Release** and choose **Run workflow** on `main`. It runs every check and test, builds the installer and the ZIP with a fixed FOP and JRE, and creates a draft release.
+3. Install the draft's installer and try it. If something is wrong, delete the draft, fix it on `main` and run the workflow again.
+4. Publish the draft. This creates the tag, and the app starts offering the update.
 
 ## Notes
 

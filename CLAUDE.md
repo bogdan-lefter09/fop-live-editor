@@ -12,6 +12,10 @@ FOP Live Editor is a Windows x64 Electron app for editing XML/XSL-FO files and p
 - `npx tsc` / `npx tsc -p tsconfig.electron.json --noEmit`: type-check only the renderer / only the main process.
 - `npm run package`: builds the NSIS installer and portable ZIP into `release/`. `npm run package:dev` does the same with `.env` loaded (`GH_TOKEN`).
 
+### Releases
+
+`release.yml` is started by hand on `main`. It calls `build-and-test.yml` and creates a draft release with the version from `package.json` and that version's section of `CHANGELOG.md` as the notes. Write the notes for users, not as a list of PRs. The README describes the steps.
+
 ### Bundled Java resources
 
 `assets/bundled/` holds the JRE and FOP 2.12 and is gitignored, except for `fop/server/FopServer.java`. See the README for JRE and FOP setup. `fop/server/` also needs `gson-2.10.1.jar` and the compiled `FopServer*.class` files; without them PDF generation fails.

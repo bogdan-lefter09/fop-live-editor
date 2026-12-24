@@ -5,6 +5,13 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  # release.yml runs the same checks and releases the files that this run built
+  workflow_call:
+    inputs:
+      upload-package:
+        description: Keep the installer, ZIP and latest.yml as the artifact "package"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,9 +22,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  # Bundled in the app. To update one, change its URL and checksum (and the FOP JAR name below).
   FOP_ZIP: fop-2.12-bin.zip
   FOP_URL: https://archive.apache.org/dist/xmlgraphics/fop/binaries/fop-2.12-bin.zip
   FOP_SHA512: 4cedd514eba6779d70d1431cbb20ff93b4661b5dc7122605bd7397e3745c0ce343c911a89b5eabd5a5a49b1775019bcabe1be532476a4c3fa1a0051f4de3b907
+  JRE_ZIP: OpenJDK8U-jre_x64_windows_hotspot_8u514b01.zip
+  JRE_URL: https://github.com/adoptium/temurin8-binaries/releases/download/jdk8u514-b01/OpenJDK8U-jre_x64_windows_hotspot_8u514b01.zip
+  JRE_SHA256: 24c1162da5716dc261a57544a9a97ab302f5b3bd425ebea68769a39a29af3efe
 
 jobs:
   test:
@@ -46,26 +57,33 @@ jobs:
       - name: Download Electron
         run: npx install-electron
 
-      - name: Cache the FOP download
+      - name: Cache the FOP and JRE downloads
         uses: actions/cache@v6
         with:
-          path: .fop-download
-          key: ${{ env.FOP_SHA512 }}
+          path: .downloads
+          key: ${{ env.FOP_SHA512 }}-${{ env.JRE_SHA256 }}
 
-      - name: Set up Apache FOP
+      - name: Set up Apache FOP and the JRE
         run: |
-          $zip = ".fop-download/$env:FOP_ZIP"
-          if (-not (Test-Path $zip)) {
-            New-Item -ItemType Directory -Force .fop-download | Out-Null
-            Invoke-WebRequest $env:FOP_URL -OutFile $zip -MaximumRetryCount 3 -RetryIntervalSec 10
+          function Expand-Download($name, $url, $algorithm, $hash) {
+            $zip = ".downloads/$name"
+            if (-not (Test-Path $zip)) {
+              New-Item -ItemType Directory -Force .downloads | Out-Null
+              Invoke-WebRequest $url -OutFile $zip -MaximumRetryCount 3 -RetryIntervalSec 10
+            }
+            if ((Get-FileHash $zip -Algorithm $algorithm).Hash -ne $hash) {
+              Remove-Item $zip
+              throw "$zip doesn't match the expected checksum"
+            }
+            $extracted = Join-Path $env:RUNNER_TEMP ([IO.Path]::GetFileNameWithoutExtension($name))
+            Expand-Archive $zip $extracted
+            # Both ZIPs hold a single folder
+            (Get-ChildItem $extracted -Directory).FullName
           }
-          if ((Get-FileHash $zip -Algorithm SHA512).Hash -ne $env:FOP_SHA512) {
-            Remove-Item $zip
-            throw "$zip doesn't match the expected SHA-512"
-          }
-          $extracted = Join-Path $env:RUNNER_TEMP 'fop'
-          Expand-Archive $zip $extracted
-          Copy-Item "$extracted/fop-2.12/fop/*" assets/bundled/fop -Recurse -Force
+          $fop = Expand-Download $env:FOP_ZIP $env:FOP_URL SHA512 $env:FOP_SHA512
+          Copy-Item "$fop/fop/*" assets/bundled/fop -Recurse -Force
+          $jre = Expand-Download $env:JRE_ZIP $env:JRE_URL SHA256 $env:JRE_SHA256
+          Copy-Item $jre assets/bundled/jre -Recurse
 
       # Fails if FOP, gson or the JDK is missing. Without this, the tests that need them would be skipped.
       - name: Build FopServer
@@ -84,3 +102,35 @@ jobs:
       # Checks that electron-builder and its dependencies still work. Publishes nothing.
       - name: Package the installer and ZIP
         run: npx electron-builder --win --x64 --publish never
+
+      # The app would still build without these, but it couldn't generate a PDF
+      - name: Check the package
+        run: |
+          $bundled = 'release/win-unpacked/resources/bundled'
+          $needed = @(
+            "$bundled/jre/bin/java.exe"
+            "$bundled/fop/build/fop-2.12.jar"
+            "$bundled/fop/lib/*.jar"
+            "$bundled/fop/server/FopServer.class"
+            "$bundled/fop/server/gson-2.10.1.jar"
+            'release/*.exe'
+            'release/*.zip'
+            'release/latest.yml'
+          )
+          $missing = $needed | Where-Object { -not (Test-Path $_) }
+          if ($missing) { throw "Missing: $($missing -join ', ')" }
+          & "$bundled/jre/bin/java.exe" -version
+          if ($LASTEXITCODE -ne 0) { throw 'The packaged JRE does not run' }
+
+      - name: Upload the package
+        if: inputs.upload-package
+        uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: |
+            release/*.exe
+            release/*.zip
+            release/latest.yml
+          if-no-files-found: error
+          retention-days: 5
+          compression-level: 0
