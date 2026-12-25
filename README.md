@@ -117,6 +117,9 @@ Relative paths in the FO resolve against the workspace's `xsl/` folder, not the 
 **A font isn't used, and there is a warning about it**
 FOP only knows the fonts that are registered in `fop.xconf`. See [FOP configuration](#fop-configuration-fonts-pdfa-) above.
 
+**A file doesn't open or save because of its encoding**
+The app keeps each file in the encoding given in its XML declaration (UTF-8 if there is none). If the file's content doesn't match, correct the declaration or convert the file in another editor. If a character doesn't exist in that encoding, write it as a character reference (`&#8364;` for €), or change the declaration to `encoding="UTF-8"`, which converts the file when you save it.
+
 **A different FOP version or JRE chosen in Settings doesn't take effect**
 These take effect after the app restarts. The app offers to restart when you save the change.
 
@@ -129,7 +132,7 @@ The marker comes from the XML check that runs as you type. It covers the file as
 fop-live-editor/
 ├── assets/bundled/        # Bundled JRE + FOP (not in git), and fop/server/FopServer.java
 ├── examples/              # Sample XML/XSL files (copied to new workspaces)
-├── scripts/               # build-fop-server.mjs
+├── scripts/               # build-fop-server.mjs, release-notes.mjs
 ├── src/
 │   ├── main/              # Electron main process
 │   └── renderer/          # React UI with the Monaco editor and the pdf.js preview
@@ -163,6 +166,13 @@ npm run package
 ```
 
 This will create an installer in the `release/` folder.
+
+## Releasing
+
+1. Merge a PR into `main` that raises the version (`npm version <version> --no-git-tag-version`) and adds its section to `CHANGELOG.md`. That section becomes the release notes.
+2. On GitHub, open **Actions > Release** and choose **Run workflow** on `main`. It runs every check and test, builds the installer and the ZIP with a fixed FOP and JRE, and creates a draft release.
+3. Install the draft's installer and try it. If something is wrong, delete the draft, fix it on `main` and run the workflow again.
+4. Publish the draft. This creates the tag, and the app starts offering the update.
 
 ## Notes
 

@@ -9,12 +9,12 @@ class FakeServer extends EventEmitter {
   exitCode: number | null = null;
   killed = false;
   commands: any[] = [];
-  stdin = {
+  stdin = Object.assign(new EventEmitter(), {
     write: (line: string) => {
       this.commands.push(JSON.parse(line));
       return true;
     },
-  };
+  });
 
   ready() {
     this.reply({ status: 'ready' });
@@ -300,6 +300,16 @@ describe('FopServerClient', () => {
     expect(servers[0].killed).toBe(false);
     vi.advanceTimersByTime(1000);
     expect(servers[0].killed).toBe(true);
+    await stopped;
+  });
+
+  it('survives a failed write to a server that is already gone', async () => {
+    const { client, servers } = setup();
+    client.start();
+    const stopped = client.stop();
+    // An 'error' event without a listener throws, which would be an uncaught error in the app
+    expect(() => servers[0].stdin.emit('error', new Error('write EPIPE'))).not.toThrow();
+    servers[0].exit(1);
     await stopped;
   });
 });

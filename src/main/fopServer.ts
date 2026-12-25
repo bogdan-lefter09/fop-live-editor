@@ -214,6 +214,10 @@ export class FopServerClient {
       server.stderrTail = (server.stderrTail + data.toString()).slice(-STDERR_TAIL);
     });
 
+    // Writing to a server that is already gone. The exit below reports it; without a listener here the
+    // error would be uncaught, and Electron stops the app with an error dialog.
+    child.stdin.on('error', error => this.log(`Couldn't write to the FOP server: ${error.message}`));
+
     const onEnd = (description: string) => {
       clearTimeout(startupTimer);
       markFailed(new Error(this.describeExit(server, description)));

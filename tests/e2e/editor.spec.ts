@@ -151,3 +151,32 @@ test('highlights a search match in a file opened in another tab', async () => {
   await expect.poll(async () => (await editorState(l)).selectedText).toBe('unique-needle-token');
   await l.close();
 });
+
+test('a file keeps its encoding, and a character it can\'t hold is not saved', async () => {
+  const { l, ws } = await openWorkspace();
+  const file = path.join(ws, 'xml', 'b.xml');
+  const xml = (text: string) => `<?xml version="1.0" encoding="ISO-8859-1"?>\n<b>second file Müller${text}</b>\n`;
+  fs.writeFileSync(file, xml(''), 'latin1');
+  await openFile(l, 'b.xml');
+  expect((await editorState(l)).value).toBe(xml(''));
+
+  // Through Monaco, because Playwright can't press keys that a US keyboard doesn't have
+  const type = async (text: string) => {
+    await l.page.locator('.monaco-editor .view-line').nth(1).click();
+    await l.page.evaluate(typed => {
+      const editor = (window as any).monaco.editor.getEditors()[0];
+      const end = editor.getModel().getLineMaxColumn(2);
+      editor.setPosition({ lineNumber: 2, column: end - '</b>'.length });
+      editor.trigger('keyboard', 'type', { text: typed });
+    }, text);
+    await l.page.keyboard.press('Control+s');
+  };
+  await type('é');
+  await expect.poll(() => fs.readFileSync(file, 'latin1')).toBe(xml('é'));
+
+  await type('€');
+  await expect(l.page.getByText('"€" on line 2 can\'t be saved in ISO-8859-1')).toBeVisible();
+  await expect(tab(l, 'b.xml').locator('.dirty-indicator')).toBeVisible();
+  expect(fs.readFileSync(file, 'latin1')).toBe(xml('é'));
+  await l.close();
+});
