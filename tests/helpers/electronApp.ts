@@ -71,6 +71,10 @@ export async function launchApp(options: LaunchOptions = {}): Promise<Launched> 
   }
 
   const app = await electron.launch({ args: [repoRoot], env });
+  let output = '';
+  const record = (data: Buffer) => { output = (output + data).slice(-5000); };
+  app.process().stdout?.on('data', record);
+  app.process().stderr?.on('data', record);
   const page = await app.firstWindow();
   await page.waitForLoadState('domcontentloaded');
   // Native alert()/confirm() would block the renderer; record and accept them
@@ -83,8 +87,19 @@ export async function launchApp(options: LaunchOptions = {}): Promise<Launched> 
     // Ends the test without the unsaved-changes question on window close (destroy() skips the 'close'
     // event), so a test that leaves an edited file doesn't hang. Tests of that question close the window themselves.
     close: async () => {
-      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach(w => w.destroy())).catch(() => {});
-      await app.close().catch(() => {});
+      const closed = (async () => {
+        await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach(w => w.destroy())).catch(() => {});
+        await app.close().catch(() => {});
+      })();
+      // An app that doesn't exit fails the test with the app's output, not with a timeout that says nothing
+      let timer: NodeJS.Timeout | undefined;
+      const hung = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          app.process().kill('SIGKILL');
+          reject(new Error(`The app didn't exit within 20 seconds. Its last output:\n${output}`));
+        }, 20_000);
+      });
+      await Promise.race([closed, hung]).finally(() => clearTimeout(timer));
     },
     stubFolderDialog: folder =>
       app.evaluate(({ dialog }, f) => {
