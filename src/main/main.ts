@@ -1066,9 +1066,8 @@ function setupAutoUpdater() {
   // Enable console logging for debugging
   autoUpdater.logger = console;
 
-  // TEMPORARILY: Allow pre-releases for testing (both dev and production)
-  // TODO: Change to `autoUpdater.allowPrerelease = isDev;` after stable release
-  autoUpdater.allowPrerelease = true;
+  // Offer only full releases, not the ones marked as a pre-release on GitHub
+  autoUpdater.allowPrerelease = false;
 
   // Disable auto-download - user chooses when to download
   autoUpdater.autoDownload = false;
@@ -1076,7 +1075,6 @@ function setupAutoUpdater() {
   // Event: Checking for updates
   autoUpdater.on('checking-for-update', () => {
     console.log('🔍 Checking for updates...');
-    console.log('Pre-release mode:', autoUpdater.allowPrerelease ? 'enabled' : 'disabled');
     console.log('Current version:', app.getVersion());
     console.log('Is dev:', isDev);
     console.log('Is packaged:', app.isPackaged);
