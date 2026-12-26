@@ -29,6 +29,13 @@ A desktop application for editing and previewing XSL-FO transformations in real-
 
 **[Download the latest release](https://github.com/bogdan-lefter09/fop-live-editor/releases)** - Windows x64 installer and portable ZIP available
 
+The installer isn't signed, so Windows may warn that the publisher is unknown. Choose **More info > Run anyway** to continue.
+
+### Known limits
+
+- The bundled setup supports XSLT 1.0, not 2.0 or 3.0.
+- You can't pass values for a stylesheet's parameters (`xsl:param`), so it always runs with their defaults.
+
 ## Prerequisites
 
 Before running this application, you need to download and set up the bundled resources:
@@ -191,3 +198,7 @@ This will create an installer in the `release/` folder.
 The integration tests and the E2E tests that generate PDFs need a real FOP. They use the bundled setup in `assets/bundled/` (see setup above) and are skipped if it is missing. Override with `FOP_DIR`, `GSON_JAR` and `FOP_JAVA_HOME`/`JAVA_HOME`. They also need a JDK with `javac` (via `JAVA_HOME` or `FOP_JAVA_HOME`) to compile `FopServer.java`; the bundled JRE has no compiler.
 
 To run every layer with nothing skipped: `.\tests\run-all.ps1 -JavaHome <JDK dir>` (fails early if FOP, gson or a JDK is missing).
+
+## License
+
+FOP Live Editor is licensed under the [GNU General Public License](LICENSE), version 3 or any later version. The bundled Apache FOP and Java runtime keep their own licenses.

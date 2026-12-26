@@ -1,6 +1,6 @@
 {
   "name": "fop-live-editor",
-  "version": "0.5.2",
+  "version": "1.0.0",
   "description": "FOP Live Editor - Electron app for editing and previewing XSL-FO transformations",
   "main": "dist-electron/main.js",
   "scripts": {
@@ -29,7 +29,7 @@
     "editor"
   ],
   "author": "Bogdan-Marian Lefter",
-  "license": "MIT",
+  "license": "GPL-3.0-or-later",
   "devDependencies": {
     "@playwright/test": "^1.63.0",
     "@testing-library/dom": "^10.4.2",
