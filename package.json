@@ -29,7 +29,7 @@
     "editor"
   ],
   "author": "Bogdan-Marian Lefter",
-  "license": "MIT",
+  "license": "GPL-3.0-only",
   "devDependencies": {
     "@playwright/test": "^1.63.0",
     "@testing-library/dom": "^10.4.2",

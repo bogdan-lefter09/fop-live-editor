@@ -198,3 +198,7 @@ This will create an installer in the `release/` folder.
 The integration tests and the E2E tests that generate PDFs need a real FOP. They use the bundled setup in `assets/bundled/` (see setup above) and are skipped if it is missing. Override with `FOP_DIR`, `GSON_JAR` and `FOP_JAVA_HOME`/`JAVA_HOME`. They also need a JDK with `javac` (via `JAVA_HOME` or `FOP_JAVA_HOME`) to compile `FopServer.java`; the bundled JRE has no compiler.
 
 To run every layer with nothing skipped: `.\tests\run-all.ps1 -JavaHome <JDK dir>` (fails early if FOP, gson or a JDK is missing).
+
+## License
+
+FOP Live Editor is licensed under the [GNU General Public License v3.0](LICENSE). The bundled Apache FOP and Java runtime keep their own licenses.
