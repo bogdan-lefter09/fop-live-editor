@@ -29,6 +29,13 @@ A desktop application for editing and previewing XSL-FO transformations in real-
 
 **[Download the latest release](https://github.com/bogdan-lefter09/fop-live-editor/releases)** - Windows x64 installer and portable ZIP available
 
+The installer isn't signed, so Windows may warn that the publisher is unknown. Choose **More info > Run anyway** to continue.
+
+### Known limits
+
+- The bundled setup supports XSLT 1.0, not 2.0 or 3.0.
+- You can't pass values for a stylesheet's parameters (`xsl:param`), so it always runs with their defaults.
+
 ## Prerequisites
 
 Before running this application, you need to download and set up the bundled resources:
