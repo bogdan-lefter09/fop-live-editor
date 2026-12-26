@@ -201,4 +201,4 @@ To run every layer with nothing skipped: `.\tests\run-all.ps1 -JavaHome <JDK dir
 
 ## License
 
-FOP Live Editor is licensed under the [GNU General Public License v3.0](LICENSE). The bundled Apache FOP and Java runtime keep their own licenses.
+FOP Live Editor is licensed under the [GNU General Public License](LICENSE), version 3 or any later version. The bundled Apache FOP and Java runtime keep their own licenses.
